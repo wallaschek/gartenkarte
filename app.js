@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal im Browser (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.2.0';
+const APP_VERSION = '2.0.0';
 const SCHEMA = 'gartenkarte/1';
 // Magnetische Missweisung Paderborn, Ende 2026 ca. +3,6° (Ost). Kompass zeigt magnetisch Nord.
 const DECLINATION_DEG = 3.6;
@@ -74,9 +74,11 @@ const DB = (() => {
   return {
     get: (k) => tx('kv', 'readonly', s => req(s.get(k))),
     set: (k, v) => tx('kv', 'readwrite', s => { s.put(v, k); }),
-    photos: () => tx('photos', 'readonly', s => req(s.getAll())),
-    putPhoto: (p) => tx('photos', 'readwrite', s => { s.put(p); }),
-    delPhoto: (id) => tx('photos', 'readwrite', s => { s.delete(id); }),
+    del: (k) => tx('kv', 'readwrite', s => { s.delete(k); }),
+    allPhotos: () => tx('photos', 'readonly', s => req(s.getAll())),
+    photos: async (gid) => (await tx('photos', 'readonly', s => req(s.getAll()))).filter(p => p.gardenId === gid),
+    putPhoto: async (p) => { await tx('photos', 'readwrite', s => { s.put(p); }); localChanged(); },
+    delPhoto: async (id) => { await tx('photos', 'readwrite', s => { s.delete(id); }); localChanged(); },
     clearPhotos: () => tx('photos', 'readwrite', s => { s.clear(); }),
   };
 })();
@@ -95,11 +97,61 @@ function newGarden() {
   const now = Date.now();
   return { id: uid(), name: 'Mein Garten', origin: null, features: [], tasks: [], created: now, updated: now, mapView: null, baseLayer: 'nrw' };
 }
-let saveTimer;
+let saveTimer, savePending = null;
+/* Meldet lokale Änderungen an den Sync (falls eingerichtet) */
+function localChanged() { if (typeof window.onLocalChange === 'function') window.onLocalChange(); }
 function saveGarden() {
   state.garden.updated = Date.now();
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => DB.set('garden', state.garden).catch(e => toast('Speichern fehlgeschlagen: ' + e.message)), 150);
+  const g = state.garden;
+  savePending = g;
+  saveTimer = setTimeout(() => { savePending = null; writeGarden(g).then(localChanged).catch(e => toast('Speichern fehlgeschlagen: ' + e.message)); }, 150);
+}
+async function flushSave() { if (savePending) { clearTimeout(saveTimer); const g = savePending; savePending = null; await writeGarden(g); } }
+async function writeGarden(g) {
+  await DB.set('g:' + g.id, g);
+  const idx = (await DB.get('gardens')) || [];
+  const e = idx.find(x => x.id === g.id);
+  if (!e) idx.push({ id: g.id, name: g.name, cloud: !!g.cloud });
+  else if (e.name !== g.name || e.cloud !== !!g.cloud) { e.name = g.name; e.cloud = !!g.cloud; }
+  else return;
+  await DB.set('gardens', idx);
+}
+async function gardenIndex() { return (await DB.get('gardens')) || []; }
+/* Mehrere Gärten: Garten laden und anzeigen */
+async function loadGarden(id) {
+  const g = await DB.get('g:' + id);
+  if (!g) return false;
+  g.tasks = g.tasks || []; g.features = g.features || [];
+  state.garden = g;
+  state.photos = await DB.photos(id);
+  await DB.set('current', id);
+  return true;
+}
+async function switchGarden(id) {
+  await flushSave();
+  if (!(await loadGarden(id))) return toast('Garten nicht gefunden.');
+  renderAll(true);
+  window.dispatchEvent(new Event('gk-garden-changed'));
+}
+async function createGarden(name, opts = {}) {
+  await flushSave();
+  const g = { ...newGarden(), name: name || 'Neuer Garten', ...opts };
+  await writeGarden(g);
+  return g;
+}
+async function removeGardenLocal(id) {
+  for (const p of await DB.photos(id)) await DB.delPhoto(p.id);
+  await DB.del('g:' + id); await DB.del('sync:' + id);
+  await DB.set('gardens', (await gardenIndex()).filter(x => x.id !== id));
+}
+function renderAll(fit) {
+  $('#gardenName').textContent = state.garden.name;
+  setBase(state.garden.baseLayer || 'nrw');
+  renderFeatures(); renderPhotos();
+  if (typeof renderProposals === 'function') renderProposals();
+  if (state.garden.mapView) map.setView(state.garden.mapView.center, state.garden.mapView.zoom);
+  else if (fit) { const b = L.featureGroup([...featureLayer.getLayers(), ...photoLayer.getLayers()]).getBounds(); if (b.isValid()) map.fitBounds(b, { padding: [40, 40], maxZoom: 21 }); }
 }
 
 /* ---------- Karte ---------- */
@@ -733,7 +785,7 @@ async function savePhoto(blob, fix, orient, capture) {
   const size = await imageSize(blob);
   const thumb = await makeThumb(blob);
   const p = {
-    id, created, blob, thumb, mime: blob.type || 'image/jpeg', width: size.w, height: size.h,
+    id, gardenId: state.garden.id, created, blob, thumb, mime: blob.type || 'image/jpeg', width: size.w, height: size.h,
     gps: fix ? { lat: fix.lat, lon: fix.lon, accuracy: fix.accuracy, altitude: fix.altitude, altitudeAccuracy: fix.altitudeAccuracy, samples: fix.samples, ageMs: fix.ageMs, timestamp: fix.timestamp } : null,
     position: fix ? { lat: fix.lat, lon: fix.lon, source: 'gps' } : null,
     orientation: orient ? {
@@ -1110,7 +1162,7 @@ $('#fileImport').onchange = async (e) => {
       if (have.has(p.id) || !fileById[p.id]) continue;
       const zf = zip.file(fileById[p.id]); if (!zf) continue;
       const blob = new Blob([await zf.async('arraybuffer')], { type: 'image/jpeg' });
-      const rec = { ...p, blob, thumb: await makeThumb(blob) };
+      const rec = { ...p, gardenId: state.garden.id, blob, thumb: await makeThumb(blob) };
       await DB.putPhoto(rec); state.photos.push(rec); added++;
     }
     saveGarden(); renderFeatures(); renderPhotos(); closeSheet();
@@ -1121,19 +1173,22 @@ $('#fileImport').onchange = async (e) => {
 /* ---------- Start ---------- */
 (async function init() {
   try {
-    state.garden = (await DB.get('garden')) || newGarden();
-    state.photos = await DB.photos();
+    // Umstellung von Version 1.x (ein Garten) auf mehrere Gärten
+    const legacy = await DB.get('garden');
+    if (legacy && !(await DB.get('gardens'))) {
+      for (const p of await DB.allPhotos()) if (!p.gardenId) { p.gardenId = legacy.id; await DB.putPhoto(p); }
+      await writeGarden(legacy); await DB.set('current', legacy.id); await DB.del('garden');
+    }
+    let cur = await DB.get('current');
+    if (!cur || !(await loadGarden(cur))) {
+      const idx = await gardenIndex();
+      if (!(idx.length && await loadGarden(idx[0].id))) { const g = await createGarden('Mein Garten'); await loadGarden(g.id); }
+    }
   } catch (e) {
     state.garden = newGarden(); state.photos = [];
     toast('Lokaler Speicher nicht verfügbar. Daten gehen beim Schließen verloren.', 6000);
   }
-  state.garden.tasks = state.garden.tasks || [];
-  $('#gardenName').textContent = state.garden.name;
-  setBase(state.garden.baseLayer || 'nrw');
-  if (state.garden.mapView) map.setView(state.garden.mapView.center, state.garden.mapView.zoom);
-  renderFeatures(); renderPhotos();
-  if (typeof renderProposals === 'function') renderProposals();
-  if (!state.garden.mapView && state.garden.features.length) $('#btnFit').click();
+  renderAll(true);
   // GPS nur starten, wenn bereits erlaubt (sonst beim ersten Tippen auf Standort/Foto)
   try {
     const perm = await navigator.permissions?.query({ name: 'geolocation' });

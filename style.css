@@ -270,3 +270,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .proposal.focus { background: color-mix(in srgb, #7a5fb0 12%, transparent); border-radius: 8px; }
 details summary { cursor: pointer; color: var(--muted); font-weight: 600; }
 .ai-plant .tx span.badge, .proposal .tx span.badge { display: inline-block; margin: 0 0 0 6px; vertical-align: 1px; }
+
+/* Gärten */
+.brand { background: none; border: 0; color: inherit; padding: 4px 6px 4px 0; border-radius: 8px; font: inherit; font-weight: 650; }
+.brand .caret { width: 16px; height: 16px; opacity: .8; }

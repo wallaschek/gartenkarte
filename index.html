@@ -15,11 +15,13 @@
 <body>
 <div id="app">
   <header class="topbar">
-    <div class="brand">
+    <button class="brand" id="brandBtn" title="Gärten wechseln und teilen">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V11m0 0C12 6 8.5 3 4 3c0 5 3 8 8 8Zm0 0c0-4 3-7 8-7 0 4.5-3 7-8 7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
       <span id="gardenName">Gartenkarte</span>
-    </div>
+      <svg class="caret" viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
     <div class="status">
+      <span id="syncChip" class="chip" hidden></span>
       <span id="gpsChip" class="chip" title="GPS-Genauigkeit">GPS –</span>
       <span id="compassChip" class="chip" title="Kompass">Kompass –</span>
     </div>
@@ -116,5 +118,8 @@
 <script src="lib/anthropic.min.js"></script>
 <script src="app.js"></script>
 <script src="ai.js"></script>
+<script src="lib/supabase.min.js"></script>
+<script src="config.js"></script>
+<script src="sync.js"></script>
 </body>
 </html>
