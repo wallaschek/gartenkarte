@@ -3,6 +3,10 @@
 -- Legt an: Gärten, Mitglieder mit Rollen, Einladungen per E-Mail, synchronisierte Daten,
 -- privaten Fotospeicher und Zugriffsregeln (Row Level Security).
 -- Rollen: owner (verwaltet Mitglieder), editor (darf ändern), viewer (nur lesen).
+--
+-- WICHTIG: Unten bei "garden_creators" die eigene E-Mail-Adresse eintragen. Nur diese Adressen
+-- dürfen neue Gärten anlegen. Alle anderen können sich zwar registrieren, sehen und schreiben aber
+-- nichts, solange sie nicht zu einem Garten eingeladen wurden.
 
 create table if not exists public.gardens (
   id uuid primary key,
@@ -28,6 +32,12 @@ create table if not exists public.garden_invites (
   created_at timestamptz not null default now(),
   primary key (garden_id, email)
 );
+
+-- Wer darf neue Gärten anlegen? (Eingeladene brauchen keinen Eintrag)
+create table if not exists public.garden_creators (
+  email text primary key check (email = lower(email))
+);
+insert into public.garden_creators (email) values (lower(trim('DEINE-EMAIL@example.com'))) on conflict do nothing;
 
 -- Alle Gartendaten als JSON-Datensätze: kind = garden | feature | photo | proposal
 create table if not exists public.items (
@@ -66,6 +76,10 @@ create or replace function public.can_write(gid uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce(public.garden_role(gid) in ('owner', 'editor'), false)
 $$;
+create or replace function public.can_create_garden() returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.garden_creators where email = lower(coalesce(auth.jwt() ->> 'email', '')))
+$$;
 create or replace function public.is_owner(gid uuid) returns boolean
 language sql stable security definer set search_path = public as $$
   select coalesce(public.garden_role(gid) = 'owner', false)
@@ -101,11 +115,12 @@ alter table public.gardens enable row level security;
 alter table public.garden_members enable row level security;
 alter table public.garden_invites enable row level security;
 alter table public.items enable row level security;
+alter table public.garden_creators enable row level security; -- keine Policies: nur über das Dashboard änderbar
 
 drop policy if exists gardens_select on public.gardens;
 create policy gardens_select on public.gardens for select using (public.is_member(id) or created_by = auth.uid());
 drop policy if exists gardens_insert on public.gardens;
-create policy gardens_insert on public.gardens for insert with check (created_by = auth.uid());
+create policy gardens_insert on public.gardens for insert with check (created_by = auth.uid() and public.can_create_garden());
 drop policy if exists gardens_update on public.gardens;
 create policy gardens_update on public.gardens for update using (public.can_write(id));
 drop policy if exists gardens_delete on public.gardens;

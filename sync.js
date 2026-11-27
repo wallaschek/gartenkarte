@@ -348,7 +348,8 @@ function wireGardens(root, { role, idx }) {
   });
   if (q('#liOut')) q('#liOut').onclick = e => busy(e.target, async () => { await Sync.backend.signOut(); Sync.user = null; stopSubscription(); openGardensSheet('Abgemeldet. Die Gärten bleiben auf diesem Gerät.'); });
   if (q('#toCloud')) q('#toCloud').onclick = e => busy(e.target, async () => {
-    await Sync.backend.createGarden(g.id, g.name);
+    try { await Sync.backend.createGarden(g.id, g.name); }
+    catch (err) { if (/row-level security|42501|permission/i.test(String(err.message))) throw new Error('Dein Konto darf keine neuen Cloud-Gärten anlegen. Die Adresse muss in Supabase in der Tabelle garden_creators stehen.'); throw err; }
     g.cloud = true; await DB.set('sync:' + g.id, { lastPulled: null, base: {} }); await writeGarden(g);
     Sync.role = 'owner'; startSubscription(); await syncNow();
     openGardensSheet('Hochgeladen. Jetzt kannst du andere einladen.');

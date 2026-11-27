@@ -42,14 +42,14 @@ Oben links auf den Gartennamen tippen: Dort wechselst du zwischen Gärten, legst
 ### Einmalig: Supabase einrichten (etwa 10 Minuten)
 
 1. Auf [supabase.com](https://supabase.com) kostenlos anmelden und **New project** anlegen (Region z. B. *Central EU (Frankfurt)*, Datenbank-Passwort gut aufheben).
-2. Im Projekt links **SQL Editor** öffnen, den kompletten Inhalt von [`supabase/setup.sql`](supabase/setup.sql) hineinkopieren und **Run** drücken. Das legt Tabellen, Fotospeicher und Zugriffsregeln an und darf auch mehrfach ausgeführt werden.
+2. Im Projekt links **SQL Editor** öffnen, den kompletten Inhalt von [`supabase/setup.sql`](supabase/setup.sql) hineinkopieren, in der Zeile mit `DEINE-EMAIL@example.com` die eigene E-Mail-Adresse (klein geschrieben) eintragen und **Run** drücken. Nur Adressen in der Tabelle `garden_creators` dürfen neue Cloud-Gärten anlegen; weitere lassen sich später im *Table Editor* ergänzen. Das legt Tabellen, Fotospeicher und Zugriffsregeln an und darf auch mehrfach ausgeführt werden.
 3. **Authentication → URL Configuration**: *Site URL* auf `https://wallaschek.github.io/gartenkarte/` setzen (dorthin führen die Bestätigungslinks aus den E-Mails).
 4. **Project Settings → API** (bzw. *API Keys*): *Project URL* und den *anon*/*publishable* Key kopieren.
 5. In der App: Gartenname antippen → **Konto** → beide Werte eintragen → **Verbinden**. Alternativ trägt man sie in `config.js` ein, dann sind sie für alle Geräte und Mitglieder schon vorbelegt (der anon-Key ist für Web-Apps gedacht, die Daten schützen die Zugriffsregeln).
 
 ### Benutzen
 
-- **Konto anlegen / anmelden** mit E-Mail und Passwort. Beim Anlegen kommt eine Bestätigungs-E-Mail. Supabase verschickt im Gratis-Tarif nur wenige E-Mails pro Stunde; wer das umgehen will, schaltet unter *Authentication → Sign In / Providers → Email* „Confirm email“ aus.
+- **Konto anlegen / anmelden** mit E-Mail und Passwort. Beim Anlegen kommt eine Bestätigungs-E-Mail. Supabase verschickt im Gratis-Tarif nur wenige E-Mails pro Stunde. **„Confirm email“ unbedingt eingeschaltet lassen**: Sonst könnte sich jemand mit der Adresse einer eingeladenen Person registrieren und deren Einladung übernehmen.
 - **In die Cloud hochladen und teilen**: macht den geöffneten Garten zu einem Cloud-Garten, du bist Eigentümer.
 - **Einladen**: E-Mail-Adresse und Rolle (*Bearbeiten* oder *Nur lesen*) eingeben. Die Person legt in der App ein Konto mit genau dieser Adresse an oder meldet sich an; der Garten erscheint dann in ihrer Gartenliste und wird mit einem Tipp geladen.
 - **Abgleich**: automatisch nach jeder Änderung, beim Öffnen der App, alle 2 Minuten und live, wenn ein anderes Gerät etwas ändert. Offline Erfasstes wird nachgeholt. Status oben: „Sync ✓“, „Sync …“, „offline“, „nur lesen“.
@@ -57,3 +57,4 @@ Oben links auf den Gartennamen tippen: Dort wechselst du zwischen Gärten, legst
 - **Fotos** werden für die Cloud auf 2560 px verkleinert (ca. 1 MB). Der Gratis-Tarif bietet 1 GB Dateispeicher, also grob 1000 Fotos.
 - **Rollen**: Eigentümer verwalten Mitglieder, *Bearbeiten* darf alles im Garten ändern, *Nur lesen* sieht alles, Änderungen bleiben lokal.
 - Die KI-Schlüssel werden **nicht** synchronisiert; jede Person nutzt ihren eigenen.
+- **Sicherheit**: Registrieren kann sich jeder, der die App findet. Ohne Einladung sieht und schreibt ein solches Konto aber nichts und kann keine Fotos hochladen; Gärten anlegen dürfen nur Adressen aus `garden_creators`. Wer gar keine fremden Konten möchte, schaltet unter *Authentication → Sign In / Providers* „Allow new users to sign up“ aus und legt Mitnutzer im Dashboard unter *Authentication → Users → Add user* an.
