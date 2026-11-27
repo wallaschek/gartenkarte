@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gartenkarte</title>
+<meta name="description" content="Garten auf der Karte zeichnen, Fotos mit Standort und Blickrichtung sammeln, alles als KI-taugliches Paket exportieren.">
+<meta name="theme-color" content="#24402f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="lib/leaflet.css">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+  <header class="topbar">
+    <div class="brand">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21V11m0 0C12 6 8.5 3 4 3c0 5 3 8 8 8Zm0 0c0-4 3-7 8-7 0 4.5-3 7-8 7Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span id="gardenName">Gartenkarte</span>
+    </div>
+    <div class="status">
+      <span id="gpsChip" class="chip" title="GPS-Genauigkeit">GPS –</span>
+      <span id="compassChip" class="chip" title="Kompass">Kompass –</span>
+    </div>
+  </header>
+
+  <div id="map" aria-label="Karte"></div>
+
+  <div class="mapbtns">
+    <button class="fab" id="btnLayers" title="Kartenebene wechseln" aria-label="Kartenebene wechseln">
+      <svg viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Zm-9 9 9 5 9-5M3 16l9 5 9-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg>
+    </button>
+    <button class="fab" id="btnLocate" title="Auf meinen Standort zentrieren" aria-label="Auf meinen Standort zentrieren">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.5" fill="currentColor"/><circle cx="12" cy="12" r="7.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M12 1.5v3M12 19.5v3M1.5 12h3M19.5 12h3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+    </button>
+    <button class="fab" id="btnFit" title="Ganzen Garten zeigen" aria-label="Ganzen Garten zeigen">
+      <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    </button>
+  </div>
+
+  <!-- Zeichenleiste -->
+  <div id="drawBar" class="drawbar" hidden>
+    <div class="drawhint" id="drawHint">Tippe Eckpunkte auf die Karte.</div>
+    <div class="drawactions" id="drawActions">
+      <button class="btn ghost" id="drawGps">Punkt an meiner Position</button>
+      <button class="btn ghost" id="drawUndo">Zurück</button>
+      <button class="btn ghost" id="drawCancel">Abbrechen</button>
+      <button class="btn primary" id="drawDone">Fertig</button>
+    </div>
+    <div class="drawactions" id="dragActions" hidden><button class="btn primary" id="dragDone">Fertig</button></div>
+  </div>
+
+  <nav class="bottombar" id="bottomBar">
+    <button class="navbtn" id="navDraw">
+      <svg viewBox="0 0 24 24"><path d="M4 18 9 6l6 9 5-7" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="4" cy="18" r="2" fill="currentColor"/><circle cx="9" cy="6" r="2" fill="currentColor"/><circle cx="15" cy="15" r="2" fill="currentColor"/><circle cx="20" cy="8" r="2" fill="currentColor"/></svg>
+      <span>Zeichnen</span>
+    </button>
+    <button class="navbtn shutter" id="navCamera">
+      <svg viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4V8Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><circle cx="12" cy="13" r="3.6" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+      <span>Foto</span>
+    </button>
+    <button class="navbtn" id="navList">
+      <svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path d="m3.5 6 1 1 2-2M3.5 12l1 1 2-2M3.5 18l1 1 2-2" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Liste</span>
+    </button>
+    <button class="navbtn" id="navAi">
+      <svg viewBox="0 0 24 24"><path d="M12 3l1.8 4.7L18.5 9.5l-4.7 1.8L12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M18.5 15.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" fill="currentColor"/></svg>
+      <span>KI</span>
+    </button>
+    <button class="navbtn" id="navExport">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 17v3h16v-3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+      <span>Export</span>
+    </button>
+  </nav>
+
+  <!-- Bottom sheet -->
+  <div id="sheetBackdrop" class="backdrop" hidden></div>
+  <section id="sheet" class="sheet" hidden aria-modal="true" role="dialog">
+    <div class="grab"></div>
+    <div id="sheetBody" class="sheetbody"></div>
+  </section>
+
+  <!-- Kamera -->
+  <section id="camera" class="camera" hidden>
+    <video id="camVideo" playsinline muted autoplay></video>
+    <canvas id="camCanvas" hidden></canvas>
+    <div class="cam-top">
+      <div class="tape" id="tape"><div class="tape-inner" id="tapeInner"></div><div class="tape-needle"></div></div>
+      <div class="cam-readout">
+        <span id="camHeading">–°</span>
+        <span id="camPitch">Neigung –</span>
+        <span id="camGps">GPS –</span>
+      </div>
+      <div class="cam-warn" id="camWarn" hidden></div>
+    </div>
+    <div class="horizon" id="horizon"><div class="hline"></div></div>
+    <div class="cam-bottom">
+      <button class="cam-btn" id="camClose" aria-label="Kamera schließen">
+        <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+      <button class="cam-shutter" id="camShoot" aria-label="Foto aufnehmen"><span></span></button>
+      <div class="cam-last" id="camLast" aria-label="Letztes Foto"></div>
+    </div>
+    <div class="cam-flash" id="camFlash"></div>
+  </section>
+
+  <input type="file" id="fileCapture" accept="image/*" capture="environment" hidden>
+  <input type="file" id="fileImport" accept=".zip,application/zip" hidden>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</div>
+
+<script src="lib/leaflet.js"></script>
+<script src="lib/jszip.min.js"></script>
+<script src="lib/piexif.js"></script>
+<script src="lib/anthropic.min.js"></script>
+<script src="app.js"></script>
+<script src="ai.js"></script>
+</body>
+</html>

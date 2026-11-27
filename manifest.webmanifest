@@ -1,0 +1,17 @@
+{
+  "name": "Gartenkarte",
+  "short_name": "Garten",
+  "description": "Garten auf der Karte zeichnen, Fotos mit Standort und Blickrichtung sammeln, KI-Export.",
+  "lang": "de",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#24402f",
+  "theme_color": "#24402f",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icons/icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
