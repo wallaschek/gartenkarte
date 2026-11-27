@@ -354,7 +354,7 @@ async function openAiSheet(focusId) {
   const featName = id => { const f = g.features.find(x => x.id === id); return f ? (f.name || catById(f.category).name) : ''; };
   const settingsHtml = `
     <div class="field"><label for="aiKey">Anthropic-API-Schlüssel</label><input type="password" id="aiKey" autocomplete="off" placeholder="sk-ant-…" value="${esc(s.apiKey || '')}"></div>
-    <p class="small muted">Einen Schlüssel erstellst du unter console.anthropic.com → API Keys. Er wird nur auf diesem Handy gespeichert und nicht exportiert. Abgerechnet wird über dein Anthropic-Konto.</p>
+    <p class="small muted">Einen Schlüssel erstellst du unter console.anthropic.com → API Keys. Er wird nur auf diesem Handy gespeichert und nur exportiert, wenn du das beim Export ausdrücklich ankreuzt. Abgerechnet wird über dein Anthropic-Konto.</p>
     <div class="field"><label for="aiModel">Modell</label><select id="aiModel">${AI_MODELS.map(m => `<option value="${m.id}" ${m.id === (s.model || 'claude-opus-5-5') ? 'selected' : ''}>${esc(m.name)} – ${esc(m.desc)}</option>`).join('')}</select></div>
     <div class="field"><label for="pnKey">Pl@ntNet-Schlüssel (optional)</label><input type="password" id="pnKey" autocomplete="off" placeholder="für zusätzliche Artbestimmung" value="${esc(s.plantnetKey || '')}"></div>
     <p class="small muted">Kostenlos unter my.plantnet.org. Dort die Adresse dieser App als erlaubte Domain eintragen.</p>

@@ -27,7 +27,7 @@ Danach die Adresse in Chrome auf dem Handy öffnen → Menü → „Zum Startbil
 
 ## KI (ab Version 1.1)
 
-Unten auf **KI** tippen und einen eigenen Anthropic-API-Schlüssel eintragen (console.anthropic.com → API Keys, Guthaben nötig). Der Schlüssel bleibt nur auf dem Handy und ist nicht im Export enthalten.
+Unten auf **KI** tippen und einen eigenen Anthropic-API-Schlüssel eintragen (console.anthropic.com → API Keys, Guthaben nötig). Der Schlüssel bleibt auf dem Handy. Beim Export lässt er sich per Häkchen „API-Schlüssel mit exportieren“ mitsichern (eigene Datei `.gartenkarte/api-keys.json`) und wird beim Einlesen wiederhergestellt. So ein ZIP nicht an eine KI oder andere weitergeben.
 
 - **Pflanzen bestimmen**: im Foto auf „Pflanzen bestimmen“. Ergebnis mit Art, Sicherheit, Zustand, Pflegehinweisen. „Als Punkt auf Karte“ setzt die Pflanze anhand von Standort, Blickrichtung und geschätzter Entfernung (bitte prüfen). Aufgaben lassen sich direkt übernehmen.
 - **Karte aus Fotos aktualisieren**: unter „KI“ bis zu 8 Fotos wählen und „Auswerten“. Vorschläge erscheinen lila gestrichelt auf der Karte und in der Liste und werden einzeln übernommen oder verworfen.

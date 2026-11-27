@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal im Browser (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '1.1.0';
+const APP_VERSION = '1.2.0';
 const SCHEMA = 'gartenkarte/1';
 // Magnetische Missweisung Paderborn, Ende 2026 ca. +3,6° (Ost). Kompass zeigt magnetisch Nord.
 const DECLINATION_DEG = 3.6;
@@ -985,7 +985,7 @@ Erstellt am ${new Date().toLocaleString('de-DE')} mit Gartenkarte ${APP_VERSION}
 Für eine echte 3D-Rekonstruktion (Photogrammetrie, z. B. mit COLMAP, Meshroom, RealityScan oder Gaussian-Splatting-Tools) werden viele sich stark überlappende Fotos (60 bis 80 % Überlappung) aus wechselnden Positionen gebraucht. Die EXIF-GPS-Daten dienen dort als Startwert.
 `;
 }
-async function buildZip({ withPhotos = true } = {}) {
+async function buildZip({ withPhotos = true, withKeys = false } = {}) {
   const g = state.garden;
   ensureOrigin();
   const zip = new JSZip();
@@ -1028,6 +1028,12 @@ async function buildZip({ withPhotos = true } = {}) {
   zip.file('garden.geojson', JSON.stringify(garden, null, 2));
   zip.file('photos.geojson', JSON.stringify(photosGeo, null, 2));
   // Für verlustfreies Wiederherstellen in der App
+  // API-Schlüssel nur auf Wunsch, getrennt von den KI-Dateien (manifest/README enthalten sie nie)
+  if (withKeys && typeof aiSettings === 'function') {
+    const s = await aiSettings();
+    const keys = { apiKey: s.apiKey || null, model: s.model || null, plantnetKey: s.plantnetKey || null };
+    if (keys.apiKey || keys.plantnetKey) zip.file('.gartenkarte/api-keys.json', JSON.stringify({ schema: SCHEMA, warning: 'Enthält geheime API-Schlüssel. Nicht weitergeben.', ...keys }, null, 2));
+  }
   zip.file('.gartenkarte/state.json', JSON.stringify({ schema: SCHEMA, garden: g, photos: sorted.map(p => ({ ...p, blob: undefined, thumb: undefined })) }));
   return zip.generateAsync({ type: 'blob', compression: 'STORE' });
 }
@@ -1050,6 +1056,7 @@ $('#navExport').onclick = async () => {
     <h2>Export für die KI</h2>
     <p>Ein ZIP-Paket mit allen Fotos (inkl. GPS und Blickrichtung im EXIF), dem Grundriss als GeoJSON und einer Beschreibung, die eine KI direkt versteht.</p>
     <p class="small muted">${state.garden.features.length} Elemente · ${state.photos.length} Fotos · ca. ${fmtNum(size / 1048576, 1)} MB${usage ? ' · ' + usage : ''}</p>
+    <label class="layer-opt"><input type="checkbox" id="optKeys"><span><b>API-Schlüssel mit exportieren</b><br><span class="small muted">Für die Sicherung oder den Umzug auf ein anderes Gerät. Die Schlüssel landen in einer eigenen Datei im ZIP. Ein solches ZIP nicht an eine KI oder andere Personen geben, sonst kann jemand auf deine Kosten die KI nutzen.</span></span></label>
     <div class="row"><button class="btn primary" id="exAll">Komplett exportieren</button><button class="btn" id="exData">Nur Daten ohne Fotos</button></div>
     <h3>Sicherung</h3>
     <p class="small muted">Die Daten liegen nur in diesem Browser auf diesem Handy. Wenn du Browserdaten löschst, sind sie weg. Exportiere regelmäßig; ein Export lässt sich hier wieder einlesen.</p>
@@ -1060,7 +1067,7 @@ $('#navExport').onclick = async () => {
   `, root => {
     const run = async (withPhotos, btn) => {
       btn.disabled = true; const old = btn.textContent; btn.textContent = 'Packe …';
-      try { const blob = await buildZip({ withPhotos }); const how = await deliver(blob, exportName('zip')); if (how !== 'abgebrochen') toast(`Export ${how} (${fmtNum(blob.size / 1048576, 1)} MB)`); }
+      try { const withKeys = root.querySelector('#optKeys').checked; const blob = await buildZip({ withPhotos, withKeys }); const how = await deliver(blob, exportName('zip')); if (how !== 'abgebrochen') toast(`Export ${how} (${fmtNum(blob.size / 1048576, 1)} MB)`); }
       catch (e) { toast('Export fehlgeschlagen: ' + e.message, 5000); }
       finally { btn.disabled = false; btn.textContent = old; }
     };
@@ -1079,6 +1086,16 @@ $('#fileImport').onchange = async (e) => {
     const st = zip.file('.gartenkarte/state.json');
     if (!st) throw new Error('Kein Gartenkarte-Export');
     const data = JSON.parse(await st.async('string'));
+    let keysRestored = false;
+    const kf = zip.file('.gartenkarte/api-keys.json');
+    if (kf && typeof saveAiSettings === 'function') {
+      const k = JSON.parse(await kf.async('string'));
+      const s = { ...(await aiSettings()) };
+      if (k.apiKey) s.apiKey = k.apiKey;
+      if (k.plantnetKey) s.plantnetKey = k.plantnetKey;
+      if (k.model) s.model = k.model;
+      await saveAiSettings(s); keysRestored = true;
+    }
     const manifest = JSON.parse(await zip.file('manifest.json').async('string'));
     const fileById = Object.fromEntries(manifest.photos.map(r => [r.id, r.file]));
     // Zusammenführen: Elemente nach id, Fotos nach id
@@ -1097,7 +1114,7 @@ $('#fileImport').onchange = async (e) => {
       await DB.putPhoto(rec); state.photos.push(rec); added++;
     }
     saveGarden(); renderFeatures(); renderPhotos(); closeSheet();
-    toast(`Eingelesen: ${data.garden.features.length} Elemente, ${added} neue Fotos`);
+    toast(`Eingelesen: ${data.garden.features.length} Elemente, ${added} neue Fotos${keysRestored ? ', API-Schlüssel übernommen' : ''}`);
   } catch (err) { toast('Einlesen fehlgeschlagen: ' + err.message, 5000); }
 };
 
