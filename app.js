@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal im Browser (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '2.2.0';
+const APP_VERSION = '2.3.0';
 const SCHEMA = 'gartenkarte/1';
 // Magnetische Missweisung Paderborn, Ende 2026 ca. +3,6° (Ost). Kompass zeigt magnetisch Nord.
 const DECLINATION_DEG = 3.6;

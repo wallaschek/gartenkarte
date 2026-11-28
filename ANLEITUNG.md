@@ -39,6 +39,10 @@ Unten auf **KI** tippen und einen eigenen Anthropic-API-Schlüssel eintragen (co
 
 Fotos werden für die Auswertung verkleinert an Anthropic bzw. Pl@ntNet gesendet.
 
+### Gleiche Pflanze mehrfach im Garten (ab Version 2.3)
+
+Erkennt die KI eine Pflanze, zeigt die App alle eingezeichneten Elemente derselben Art mit ihrem Abstand zur geschätzten Lage (aus Fotostandort, Blickrichtung und geschätzter Entfernung; ohne Blickrichtung zum Fotostandort). Du wählst, welches Element aktualisiert wird, oder legst mit **„Als neue Pflanze anlegen“** ein neues an. Das Element, das die KI selbst für passend hält, ist hervorgehoben. Bei Kartenvorschlägen vom Typ „Ergänzen“ steht ebenfalls der Abstand dabei, und es gibt „Als neue Pflanze anlegen“; bei „Neu“-Vorschlägen weist die App auf gleiche Arten in der Nähe hin.
+
 ## Mehrere Gärten und Cloud-Sync (ab Version 2.0)
 
 Oben links auf den Gartennamen tippen: Dort wechselst du zwischen Gärten, legst neue an und teilst sie.

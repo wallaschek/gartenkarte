@@ -90,7 +90,7 @@ const IDENTIFY_SCHEMA = {
           distance_m: { type: 'number', description: 'geschätzte Entfernung von der Kamera in Metern' },
           condition: { type: 'string', description: 'Zustand, z. B. gesund, Trockenschäden, Moos, Schädlinge' },
           care: { type: 'array', items: { type: 'string' }, description: 'konkrete Pflegehinweise' },
-          existing_feature_id: { ...nullable('string'), description: 'id eines vorhandenen Elements, falls es diese Pflanze ist' },
+          existing_feature_id: { ...nullable('string'), description: 'id eines vorhandenen Elements, falls es genau diese Pflanze an dieser Stelle ist (dieselbe Art kann mehrfach im Garten stehen)' },
         },
       },
     },
@@ -122,7 +122,7 @@ const UPDATE_SCHEMA = {
           species: nullable('string'),
           notes: { type: 'string', description: 'Beobachtung, Zustand' },
           geometry_type: { type: 'string', enum: ['point', 'polygon', 'line', 'none'] },
-          local_coords_m: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'bei neu: [east_m, north_m]-Paare; sonst leer' },
+          local_coords_m: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'bei neu: [east_m, north_m]-Paare; bei aendern: ein Paar mit der geschätzten Lage der gesehenen Pflanze; bei aufgabe leer' },
           task: { ...nullable('string'), description: 'bei aufgabe: Aufgabentext mit Zeitpunkt' },
           photo_ids: { type: 'array', items: { type: 'string' } },
           confidence: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
@@ -178,7 +178,7 @@ async function identifyPhoto(p) {
     effort: 'medium', schema: IDENTIFY_SCHEMA,
     content: [
       { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.data } },
-      { type: 'text', text: `Bestimme die Pflanzen auf diesem Gartenfoto und beurteile ihren Zustand. Wenn Rasen zu sehen ist, beurteile ihn auch (Moos, Filz, kahle Stellen, Unkraut). Schlage passende Pflegeaufgaben für die aktuelle Jahreszeit vor (heute ist ${new Date().toLocaleDateString('de-DE')}). Wenn eine Pflanze einem vorhandenen Element entspricht, gib dessen id an.\n\nKontext:\n${JSON.stringify(ctx)}` },
+      { type: 'text', text: `Bestimme die Pflanzen auf diesem Gartenfoto und beurteile ihren Zustand. Wenn Rasen zu sehen ist, beurteile ihn auch (Moos, Filz, kahle Stellen, Unkraut). Schlage passende Pflegeaufgaben für die aktuelle Jahreszeit vor (heute ist ${new Date().toLocaleDateString('de-DE')}). Wenn eine Pflanze einem vorhandenen Element entspricht, gib dessen id an. Achtung: Dieselbe Art kann mehrfach im Garten vorkommen. Gib eine id nur an, wenn Lage (aus Kameraposition, Blickrichtung und Entfernung) und Art zusammenpassen, sonst null.\n\nKontext:\n${JSON.stringify(ctx)}` },
     ],
   });
   p.ai = { at: Date.now(), model: res.model, ...res.data };
@@ -211,6 +211,16 @@ async function plantnetIdentify(p) {
   return out;
 }
 
+function plantButtons(p, pl, i) {
+  const loc = plantLocation(p, pl);
+  const cands = plantCandidates(pl.name_de, pl.scientific_name, pl.existing_feature_id, loc);
+  const ref = loc?.from === 'foto' ? ' vom Fotostandort' : '';
+  let h = '';
+  if (cands.length) h += `<span class="small muted" style="margin-top:6px">${cands.some(c => c.ai) ? 'Die KI hält sie für ein vorhandenes Element.' : 'Gleiche Art schon eingezeichnet.'} Abstand zur ${loc?.from === 'schaetzung' ? 'geschätzten Lage' : 'Fotoposition'}:</span>`
+    + `<span class="row wrap">${cands.map(c => `<button class="btn small${c.ai ? ' primary' : ''}" data-aiapply="${i}" data-fid="${c.f.id}">„${esc(featLabel(c.f))}“ aktualisieren${c.d != null ? ` · ${fmtDist(c.d)}${ref}` : ''}</button>`).join('')}</span>`;
+  h += `<span class="row" style="margin-top:6px"><button class="btn small${cands.length ? '' : ' primary'}" data-aipoint="${i}">Als neue Pflanze anlegen</button></span>`;
+  return h;
+}
 function confBadge(c) { return `<span class="badge ${c === 'hoch' ? 'ok' : c === 'niedrig' ? 'low' : ''}">${esc(c)}</span>`; }
 
 /* Abschnitt im Foto-Detail */
@@ -224,9 +234,7 @@ function aiPhotoSection(p) {
         <span><i>${esc(pl.scientific_name)}</i> · ${esc(pl.where_in_image)}, ca. ${fmtNum(pl.distance_m, 0)} m</span>
         <span>${esc(pl.condition)}</span>
         ${pl.care?.length ? `<span>${pl.care.map(esc).join(' · ')}</span>` : ''}
-        <span class="row" style="margin-top:6px">${pl.existing_feature_id && state.garden.features.some(f => f.id === pl.existing_feature_id)
-          ? `<button class="btn small" data-aiapply="${i}">Art bei Element eintragen</button>`
-          : `<button class="btn small" data-aipoint="${i}">Als Punkt auf Karte</button>`}</span>
+        ${plantButtons(p, pl, i)}
       </span></div>`).join('')}</div>`;
     if (a.issues?.length) h += `<p class="small"><b>Auffällig:</b> ${a.issues.map(esc).join(' · ')}</p>`;
     if (a.tasks?.length) h += `<div class="list">${a.tasks.map((t, i) => `<div class="item"><span class="tx"><b style="white-space:normal">${esc(t.text)}</b><span>${esc(t.when)}${t.feature_id ? ' · ' + esc(state.garden.features.find(f => f.id === t.feature_id)?.name || '') : ''}</span></span><button class="btn small" data-aitask="${i}">Als Aufgabe</button></div>`).join('')}</div>`;
@@ -255,18 +263,16 @@ async function wireAiPhoto(root, p) {
   pnBtn.onclick = () => run(() => plantnetIdentify(p), 'Frage Pl@ntNet …');
   root.querySelectorAll('[data-aipoint]').forEach(b => b.onclick = () => {
     const pl = p.ai.plants[+b.dataset.aipoint];
-    const pos = photoPos(p), h = p.orientation?.heading_true;
-    if (!pos || h == null) { toast('Position oder Blickrichtung des Fotos fehlt. Punkt bitte selbst setzen.'); return; }
-    const brg = rad(h + (pl.bearing_offset_deg || 0)), d = Math.max(0.5, pl.distance_m || 2);
-    const ll = offsetLatLon(pos.lat, pos.lon, Math.sin(brg) * d, Math.cos(brg) * d);
+    const loc = plantLocation(p, pl);
+    const c = map.getCenter(), ll = loc ? loc.ll : [c.lat, c.lng];
     const f = { id: uid(), type: 'point', coords: [ll], category: pl.category || 'pflanze', name: pl.name_de, species: [pl.scientific_name, pl.cultivar].filter(Boolean).join(' '), notes: `${pl.condition}\n${(pl.care || []).join('\n')}\n(KI-Vorschlag aus Foto ${fmtDate(p.created)}, Position geschätzt)`.trim(), tasks: [], created: Date.now(), source: 'ki' };
     state.garden.features.push(f); saveGarden(); renderFeatures();
-    toast('Punkt gesetzt. Position bitte prüfen und ggf. mit „Form ändern“ verschieben.', 4500);
+    toast(loc?.from === 'schaetzung' ? 'Neue Pflanze angelegt. Lage ist geschätzt, bitte prüfen und ggf. mit „Form ändern“ verschieben.' : 'Neue Pflanze am ' + (loc ? 'Fotostandort' : 'Kartenmittelpunkt') + ' angelegt. Bitte mit „Form ändern“ an die richtige Stelle schieben.', 5000);
     closeSheet(); openFeature(f.id);
   });
   root.querySelectorAll('[data-aiapply]').forEach(b => b.onclick = () => {
     const pl = p.ai.plants[+b.dataset.aiapply];
-    const f = state.garden.features.find(x => x.id === pl.existing_feature_id); if (!f) return;
+    const f = state.garden.features.find(x => x.id === (b.dataset.fid || pl.existing_feature_id)); if (!f) return;
     f.species = [pl.scientific_name, pl.cultivar].filter(Boolean).join(' ');
     if (!f.name) f.name = pl.name_de;
     f.notes = [f.notes, `${fmtDate(Date.now())}: ${pl.condition}`].filter(Boolean).join('\n');
@@ -281,6 +287,44 @@ async function wireAiPhoto(root, p) {
 }
 
 /* ---------- Karte aus Fotos aktualisieren ---------- */
+/* ---------- Abstände: geschätzte Pflanzenlage ↔ vorhandene Elemente ---------- */
+function distToFeature(lat, lon, f) {
+  if (!f?.coords?.length) return null;
+  if (f.type === 'polygon' && pointInPoly([lat, lon], f.coords)) return 0;
+  const k = Math.cos(rad(lat)) * 111320, xy = c => [(c[1] - lon) * k, (c[0] - lat) * 110540];
+  const pts = f.coords.map(xy);
+  let best = Math.min(...pts.map(([x, y]) => Math.hypot(x, y)));
+  if (f.type !== 'point') {
+    const segs = pts.map((a, i) => [a, pts[i + 1] || (f.type === 'polygon' ? pts[0] : null)]).filter(s => s[1]);
+    for (const [[ax, ay], [bx, by]] of segs) {
+      const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy;
+      const t = l2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / l2)) : 0;
+      best = Math.min(best, Math.hypot(ax + t * dx, ay + t * dy));
+    }
+  }
+  return best;
+}
+const fmtDist = d => d == null ? '' : d < 0.5 ? 'an derselben Stelle' : d < 10 ? `${fmtNum(d, 1)} m entfernt` : `${Math.round(d)} m entfernt`;
+/* Geschätzte Lage einer auf dem Foto erkannten Pflanze; ohne Blickrichtung der Fotostandort */
+function plantLocation(p, pl) {
+  const pos = photoPos(p); if (!pos) return null;
+  const h = p.orientation?.heading_true;
+  if (h == null) return { ll: [pos.lat, pos.lon], from: 'foto' };
+  const brg = rad(h + (pl.bearing_offset_deg || 0)), d = Math.max(0.5, pl.distance_m || 2);
+  return { ll: offsetLatLon(pos.lat, pos.lon, Math.sin(brg) * d, Math.cos(brg) * d), from: 'schaetzung' };
+}
+const speciesKey = s => String(s || '').toLowerCase().replace(/[‘’'"×x]/g, ' ').split(/\s+/).filter(Boolean).slice(0, 2).join(' ');
+/* Vorhandene Elemente, die diese Pflanze sein könnten: KI-Treffer plus gleiche Art/Name, nach Abstand sortiert */
+function plantCandidates(name, species, aiId, loc) {
+  const sk = speciesKey(species), nk = String(name || '').trim().toLowerCase();
+  const list = state.garden.features.filter(f => f.id === aiId
+    || (sk && speciesKey(f.species) === sk)
+    || (nk && String(f.name || '').trim().toLowerCase() === nk));
+  return list.map(f => ({ f, d: loc ? distToFeature(loc.ll[0], loc.ll[1], f) : null, ai: f.id === aiId }))
+    .sort((a, b) => (b.ai - a.ai) || ((a.d ?? 1e9) - (b.d ?? 1e9))).slice(0, 4);
+}
+const featLabel = f => f.name || catById(f.category).name;
+
 const proposalLayer = L.featureGroup().addTo(map);
 function proposals() { return (state.garden.proposals = state.garden.proposals || []); }
 function fromLocal(e, n) {
@@ -313,7 +357,7 @@ async function updateMapFromPhotos(photoList, onStatus) {
     content.push({ type: 'text', text: `Foto ${i + 1}: ${JSON.stringify(photoContext(p))}` });
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.data } });
   }
-  content.push({ type: 'text', text: `Hier ist der aktuelle Grundriss des Gartens:\n${JSON.stringify(gardenContext())}\n\nVergleiche die Fotos mit dem Grundriss und schlage Aktualisierungen vor:\n- kind "neu": Pflanzen oder Objekte, die auf den Fotos deutlich zu sehen, aber noch nicht eingezeichnet sind. Schätze ihre Lage in lokalen Metern aus Kameraposition, Blickrichtung, Bildwinkel und geschätzter Entfernung. Einzelpflanzen als point, Beete oder Rasenflächen als polygon, Hecken als line.\n- kind "aendern": vorhandene Elemente, bei denen du Art/Sorte erkennst oder deren Zustand sich bemerkenswert zeigt (feature_id angeben, local_coords_m leer, geometry_type "none").\n- kind "aufgabe": konkrete Pflegeaufgaben für die aktuelle Jahreszeit (heute ${new Date().toLocaleDateString('de-DE')}), mit feature_id falls zutreffend.\nKeine Dubletten zu vorhandenen Elementen. Lieber wenige, gut begründete Vorschläge. photo_ids sind die photo_id-Werte der Fotos.` });
+  content.push({ type: 'text', text: `Hier ist der aktuelle Grundriss des Gartens:\n${JSON.stringify(gardenContext())}\n\nVergleiche die Fotos mit dem Grundriss und schlage Aktualisierungen vor:\n- kind "neu": Pflanzen oder Objekte, die auf den Fotos deutlich zu sehen, aber noch nicht eingezeichnet sind. Schätze ihre Lage in lokalen Metern aus Kameraposition, Blickrichtung, Bildwinkel und geschätzter Entfernung. Einzelpflanzen als point, Beete oder Rasenflächen als polygon, Hecken als line.\n- kind "aendern": vorhandene Elemente, bei denen du Art/Sorte erkennst oder deren Zustand sich bemerkenswert zeigt (feature_id angeben, geometry_type "point", local_coords_m mit einem Paar: wo du die Pflanze auf dem Foto siehst). Dieselbe Art kann mehrfach im Garten stehen: Wähle "aendern" nur, wenn die geschätzte Lage zum Element passt, sonst "neu".\n- kind "aufgabe": konkrete Pflegeaufgaben für die aktuelle Jahreszeit (heute ${new Date().toLocaleDateString('de-DE')}), mit feature_id falls zutreffend.\nKeine Dubletten zu vorhandenen Elementen. Lieber wenige, gut begründete Vorschläge. photo_ids sind die photo_id-Werte der Fotos.` });
   onStatus?.(`Claude wertet ${photoList.length} Fotos aus … (etwa 30–90 Sekunden)`);
   const res = await callClaude({ effort: 'high', schema: UPDATE_SCHEMA, content });
   const run = { at: Date.now(), model: res.model, summary: res.data.summary, photoIds: photoList.map(p => p.id) };
@@ -327,7 +371,26 @@ async function updateMapFromPhotos(photoList, onStatus) {
   saveGarden(); renderProposals();
   return run;
 }
-function acceptProposal(pr) {
+/* Lage eines Vorschlags: geschätzte Koordinate der KI, sonst Standort des ersten Fotos */
+function proposalLocation(pr) {
+  if (pr.coords?.length) return { ll: pr.coords[0], from: 'schaetzung' };
+  const ph = (pr.photo_ids || []).map(id => state.photos.find(x => x.id === id)).find(x => x && photoPos(x));
+  if (!ph) return null; const pos = photoPos(ph); return { ll: [pos.lat, pos.lon], from: 'foto' };
+}
+function proposalDistanceInfo(pr) {
+  const loc = proposalLocation(pr);
+  if (pr.kind === 'aendern') {
+    const f = state.garden.features.find(x => x.id === pr.feature_id);
+    if (!f || !loc) return '';
+    return `Abstand zur ${loc.from === 'schaetzung' ? 'gesehenen Pflanze' : 'Fotoposition'}: ${fmtDist(distToFeature(loc.ll[0], loc.ll[1], f))}`;
+  }
+  if (pr.kind === 'neu' && loc) {
+    const c = plantCandidates(pr.name, pr.species, null, loc).filter(x => x.d != null && x.d < 25);
+    if (c.length) return `Gleiche Art schon eingezeichnet: ${c.slice(0, 2).map(x => `„${esc(featLabel(x.f))}“ ${fmtDist(x.d)}`).join(', ')}`;
+  }
+  return '';
+}
+function acceptProposal(pr, asNew = false) {
   const g = state.garden;
   const note = `${pr.notes}${pr.reason ? `\n(KI: ${pr.reason})` : ''}`;
   if (pr.kind === 'neu') {
@@ -335,6 +398,12 @@ function acceptProposal(pr) {
     const type = pr.geometry_type === 'polygon' && pr.coords.length >= 3 ? 'polygon' : pr.geometry_type === 'line' && pr.coords.length >= 2 ? 'line' : 'point';
     g.features.push({ id: uid(), type, coords: type === 'point' ? [pr.coords[0]] : pr.coords, category: pr.category, name: pr.name, species: pr.species || '', notes: note, tasks: pr.task ? [{ id: uid(), text: pr.task, done: false, created: Date.now() }] : [], created: Date.now(), source: 'ki' });
   } else if (pr.kind === 'aendern') {
+    if (asNew) {
+      const loc = proposalLocation(pr), c = map.getCenter();
+      g.features.push({ id: uid(), type: 'point', coords: [loc ? loc.ll : [c.lat, c.lng]], category: pr.category, name: pr.name, species: pr.species || '', notes: note, tasks: [], created: Date.now(), source: 'ki' });
+      if (!loc || loc.from !== 'schaetzung') toast('Neue Pflanze am ' + (loc ? 'Fotostandort' : 'Kartenmittelpunkt') + ' angelegt. Bitte mit „Form ändern“ verschieben.', 4500);
+      dropProposal(pr.id); renderFeatures(); return;
+    }
     const f = g.features.find(x => x.id === pr.feature_id); if (!f) return toast('Element nicht mehr vorhanden.');
     if (pr.species) f.species = pr.species;
     if (!f.name && pr.name) f.name = pr.name;
@@ -381,7 +450,8 @@ async function openAiSheet(focusId) {
         <span class="tx"><b style="white-space:normal">${esc(KIND_LABEL[pr.kind])}: ${esc(pr.kind === 'aufgabe' ? (pr.task || pr.name) : pr.name)} ${confBadge(pr.confidence)}</b>
           <span>${pr.feature_id ? esc(featName(pr.feature_id)) + ' · ' : ''}${pr.species ? '<i>' + esc(pr.species) + '</i> · ' : ''}${esc(pr.notes)}</span>
           <span class="muted">${esc(pr.reason)}</span>
-          <span class="row" style="margin-top:6px">${pr.coords?.length ? `<button class="btn small" data-show="${pr.id}">Zeigen</button>` : ''}<button class="btn small" data-drop="${pr.id}">Verwerfen</button><button class="btn small primary" data-accept="${pr.id}">Übernehmen</button></span>
+          ${(() => { const di = proposalDistanceInfo(pr); return di ? `<span class="small"><b>${di}</b></span>` : ''; })()}
+          <span class="row" style="margin-top:6px">${pr.coords?.length ? `<button class="btn small" data-show="${pr.id}">Zeigen</button>` : ''}<button class="btn small" data-drop="${pr.id}">Verwerfen</button>${pr.kind === 'aendern' ? `<button class="btn small" data-asnew="${pr.id}">Als neue Pflanze anlegen</button>` : ''}<button class="btn small primary" data-accept="${pr.id}">${pr.kind === 'aendern' ? `„${esc(featName(pr.feature_id) || 'Element')}“ aktualisieren` : 'Übernehmen'}</button></span>
         </span></div>`).join('')}</div>
       <div class="row end"><button class="btn small" id="dropAll">Alle verwerfen</button></div>` : '<p class="small muted">Keine offenen Vorschläge. Lila gestrichelte Formen auf der Karte sind Vorschläge.</p>'}
     <details><summary class="small">Einstellungen</summary><div style="display:flex;flex-direction:column;gap:12px;margin-top:10px">${settingsHtml}</div></details>
@@ -401,6 +471,7 @@ async function openAiSheet(focusId) {
       finally { aiState.busy = false; runBtn.disabled = false; }
     };
     root.querySelectorAll('[data-accept]').forEach(b => b.onclick = () => { acceptProposal(list.find(p => p.id === b.dataset.accept)); toast('Übernommen'); openAiSheet(); });
+    root.querySelectorAll('[data-asnew]').forEach(b => b.onclick = () => { acceptProposal(list.find(p => p.id === b.dataset.asnew), true); toast('Neue Pflanze angelegt'); openAiSheet(); });
     root.querySelectorAll('[data-drop]').forEach(b => b.onclick = () => { dropProposal(b.dataset.drop); openAiSheet(); });
     root.querySelectorAll('[data-show]').forEach(b => b.onclick = () => {
       const pr = list.find(p => p.id === b.dataset.show); closeSheet();
