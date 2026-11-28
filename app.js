@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal im Browser (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '2.3.0';
+const APP_VERSION = '2.4.0';
 const SCHEMA = 'gartenkarte/1';
 // Magnetische Missweisung Paderborn, Ende 2026 ca. +3,6° (Ost). Kompass zeigt magnetisch Nord.
 const DECLINATION_DEG = 3.6;
@@ -574,21 +574,64 @@ function openFeatureForm(draft) {
   });
 }
 
+/* ---------- Zeitpunkt von Aufgaben ----------
+   t.start = Tag (ms), ab dem die Aufgabe ansteht. Fehlt er, wird er aus dem Text geschätzt
+   ("März", "Frühjahr", "nach dem Frost" …), bezogen auf das Anlegedatum. Ohne Hinweis: sofort. */
+const MONTHS = ['januar', 'februar', 'märz', 'april', 'mai', 'juni', 'juli', 'august', 'september', 'oktober', 'november', 'dezember'];
+// [Muster, Startmonat (0-basiert), Starttag, Monate, in denen es schon gilt]
+const SEASONS = [[/frühjahr|frühling/, 2, 1, [2, 3, 4]], [/eisheilige|nach dem (letzten )?frost|frostfrei/, 4, 15, [4, 5, 6, 7, 8]], [/sommer/, 5, 1, [5, 6, 7]], [/herbst/, 8, 1, [8, 9, 10]], [/winter/, 11, 1, [11, 0, 1]]];
+const dayStart = ts => { const d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); };
+function parseTaskStart(text, ref) {
+  const tx = String(text || '').toLowerCase();
+  if (/(^|[^a-zäöü])(jetzt|sofort|umgehend|heute|diese woche|zeitnah)([^a-zäöü]|$)/.test(tx)) return null;
+  let m = null, d = 1;
+  const mm = tx.match(/(januar|februar|märz|maerz|april|mai|juni|juli|august|september|oktober|november|dezember)/);
+  if (mm) { m = MONTHS.indexOf(mm[1].replace('maerz', 'märz')); const pre = tx.slice(0, mm.index); if (/ende\s*$/.test(pre)) d = 20; else if (/mitte\s*$/.test(pre)) d = 10; }
+  const r = new Date(ref || Date.now());
+  if (m == null) for (const [re, sm, sd, active] of SEASONS) if (re.test(tx)) { if (active.includes(r.getMonth())) return null; m = sm; d = sd; break; }
+  if (m == null) return null;
+  // im laufenden Monat gilt sie schon als fällig, sonst nächstes Vorkommen
+  if (m === r.getMonth()) return null;
+  let y = r.getFullYear(); if (m < r.getMonth()) y++;
+  return new Date(y, m, d).getTime();
+}
+const taskStart = t => (t.start !== undefined ? t.start : parseTaskStart(t.text, t.created));
+const isTaskNow = (t, now = Date.now()) => !t.done && !(taskStart(t) > dayStart(now) + 86399999);
+const fmtStart = ts => { const d = new Date(ts), y = d.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined; return d.getDate() === 1 ? d.toLocaleDateString('de-DE', { month: 'long', year: y }) : d.toLocaleDateString('de-DE', { day: 'numeric', month: 'short', year: y }); };
+const isoDay = ts => { const d = new Date(ts); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+function taskWhenBadge(t) {
+  if (t.done) return '';
+  const st = taskStart(t);
+  return st && st > Date.now() ? ` <span class="badge later" title="Steht ab ${esc(new Date(st).toLocaleDateString('de-DE'))} an">ab ${esc(fmtStart(st))}</span>` : '';
+}
+
 function taskListHtml(tasks) {
   return `<div class="tasks">${tasks.map(t => `
     <div class="task ${t.done ? 'done' : ''}" data-id="${t.id}">
       <input type="checkbox" id="t-${t.id}" ${t.done ? 'checked' : ''} aria-label="Erledigt">
-      <span>${esc(t.text)}${t.due ? ` <span class="badge">${esc(new Date(t.due).toLocaleDateString('de-DE'))}</span>` : ''}</span>
+      <span>${esc(t.text)}${taskWhenBadge(t)}${t.due ? ` <span class="badge">${esc(new Date(t.due).toLocaleDateString('de-DE'))}</span>` : ''}</span>
+      ${t.done ? '' : `<input type="date" class="tstart" data-start="${t.id}" value="${taskStart(t) ? isoDay(taskStart(t)) : ''}" title="Ab wann? Leer = sofort" aria-label="Ab wann">`}
       <button data-del="${t.id}" aria-label="Aufgabe löschen">✕</button>
     </div>`).join('') || '<p class="small muted">Noch keine Aufgaben.</p>'}</div>
-    <div class="row"><input type="text" id="newTask" placeholder="Neue Aufgabe, z. B. Vertikutieren" style="flex:1;min-width:0"><button class="btn small" id="addTask">Hinzufügen</button></div>`;
+    <div class="row"><input type="text" id="newTask" placeholder="Neue Aufgabe, z. B. Vertikutieren im April" style="flex:1 1 100%;min-width:0"><span class="small muted">ab</span><input type="date" id="newTaskStart" class="tstart" title="Ab wann? Leer = sofort oder aus dem Text" aria-label="Ab wann"><button class="btn small" id="addTask">Hinzufügen</button></div>`;
 }
 function wireTasks(root, tasks, rerender) {
   root.querySelectorAll('.task input[type=checkbox]').forEach(cb => cb.onchange = () => {
     const t = tasks.find(x => x.id === cb.closest('.task').dataset.id); t.done = cb.checked; t.doneAt = cb.checked ? Date.now() : null; saveGarden(); rerender();
   });
   root.querySelectorAll('[data-del]').forEach(b => b.onclick = () => { const i = tasks.findIndex(x => x.id === b.dataset.del); tasks.splice(i, 1); saveGarden(); rerender(); });
-  const add = () => { const v = root.querySelector('#newTask').value.trim(); if (!v) return; tasks.push({ id: uid(), text: v, done: false, created: Date.now() }); saveGarden(); rerender(); };
+  root.querySelectorAll('[data-start]').forEach(inp => inp.onchange = () => {
+    const t = tasks.find(x => x.id === inp.dataset.start); if (!t) return;
+    t.start = inp.value ? new Date(inp.value + 'T00:00').getTime() : null; saveGarden(); rerender();
+  });
+  const add = () => {
+    const v = root.querySelector('#newTask').value.trim(); if (!v) return;
+    const sv = root.querySelector('#newTaskStart')?.value;
+    const t = { id: uid(), text: v, done: false, created: Date.now() };
+    t.start = sv ? new Date(sv + 'T00:00').getTime() : parseTaskStart(v);
+    tasks.push(t); saveGarden(); rerender();
+    if (t.start) toast(`Steht ab ${new Date(t.start).toLocaleDateString('de-DE')} an.`);
+  };
   root.querySelector('#addTask').onclick = add;
   root.querySelector('#newTask').onkeydown = e => { if (e.key === 'Enter') add(); };
 }
@@ -634,24 +677,30 @@ function openFeature(id, confirmDelete = false) {
 }
 
 /* ---------- Liste ---------- */
-let listTab = 'features';
+let listTab = 'features', taskFilter = 'jetzt';
 $('#navList').onclick = () => openList();
 function openList(tab = listTab) {
   listTab = tab;
   const g = state.garden;
-  const openTasks = [
+  const allOpen = [
     ...g.tasks.filter(t => !t.done).map(t => ({ t, f: null })),
     ...g.features.flatMap(f => f.tasks.filter(t => !t.done).map(t => ({ t, f }))),
   ];
+  const nowTasks = allOpen.filter(({ t }) => isTaskNow(t));
+  const laterTasks = allOpen.filter(({ t }) => !isTaskNow(t)).sort((a, b) => taskStart(a.t) - taskStart(b.t));
+  const openTasks = taskFilter === 'jetzt' ? nowTasks : [...nowTasks, ...laterTasks];
   let body = '';
   if (tab === 'features') {
     body = g.features.length ? `<div class="list">${g.features.slice().sort((a, b) => (a.category + a.name).localeCompare(b.category + b.name)).map(f => {
-      const c = catById(f.category), open = f.tasks.filter(t => !t.done).length;
-      return `<button class="item" data-fid="${f.id}"><span class="sw" style="background:${c.color}"></span><span class="tx"><b>${esc(f.name || c.name)}</b><span>${esc(c.name)} · ${GEOM_NAMES[f.type]} ${esc(measureText(f))}</span></span>${open ? `<span class="badge open">${open} offen</span>` : ''}</button>`;
+      const c = catById(f.category), open = f.tasks.filter(t => isTaskNow(t)).length;
+      return `<button class="item" data-fid="${f.id}"><span class="sw" style="background:${c.color}"></span><span class="tx"><b>${esc(f.name || c.name)}</b><span>${esc(c.name)} · ${GEOM_NAMES[f.type]} ${esc(measureText(f))}</span></span>${open ? `<span class="badge open">${open} jetzt</span>` : ''}</button>`;
     }).join('')}</div>` : '<p class="muted">Noch nichts eingezeichnet. Tippe unten auf „Zeichnen“, um mit dem Rasen oder einem Beet anzufangen.</p>';
   } else if (tab === 'tasks') {
-    body = `<h3>Offen (${openTasks.length})</h3><div class="list">${openTasks.map(({ t, f }) => `
-      <div class="item"><input type="checkbox" data-done="${t.id}" data-f="${f ? f.id : ''}" aria-label="Erledigt" style="width:20px;height:20px;accent-color:var(--ok)"><span class="tx"><b style="white-space:normal">${esc(t.text)}</b><span>${f ? esc(f.name || catById(f.category).name) : 'Ganzer Garten'}</span></span>${f ? `<button class="btn small" data-fid="${f.id}">Öffnen</button>` : ''}</div>`).join('') || '<p class="small muted">Alles erledigt.</p>'}</div>
+    body = `<div class="row between"><h3>${taskFilter === 'jetzt' ? `Jetzt dran (${nowTasks.length})` : `Alle offenen (${allOpen.length})`}</h3>
+      <div class="seg" role="group" aria-label="Aufgaben filtern"><button class="segbtn" data-tf="jetzt" aria-pressed="${taskFilter === 'jetzt'}">Jetzt</button><button class="segbtn" data-tf="alle" aria-pressed="${taskFilter === 'alle'}">Alle</button></div></div>
+      <div class="list">${openTasks.map(({ t, f }) => `
+      <div class="item"><input type="checkbox" data-done="${t.id}" data-f="${f ? f.id : ''}" aria-label="Erledigt" style="width:20px;height:20px;accent-color:var(--ok)"><span class="tx"><b style="white-space:normal">${esc(t.text)}${taskWhenBadge(t)}</b><span>${f ? esc(f.name || catById(f.category).name) : 'Ganzer Garten'}</span></span>${f ? `<button class="btn small" data-fid="${f.id}">Öffnen</button>` : ''}</div>`).join('') || `<p class="small muted">${allOpen.length ? 'Gerade steht nichts an.' : 'Alles erledigt.'}</p>`}</div>
+      ${taskFilter === 'jetzt' && laterTasks.length ? `<p class="small muted">${laterTasks.length} ${laterTasks.length === 1 ? 'Aufgabe steht' : 'Aufgaben stehen'} später an, als nächste ab ${esc(fmtStart(taskStart(laterTasks[0].t)))}. <button class="linkbtn" data-tf="alle">Alle zeigen</button></p>` : ''}
       <h3>Aufgaben für den ganzen Garten</h3><div id="gTaskBox">${taskListHtml(g.tasks)}</div>`;
   } else {
     body = state.photos.length ? `<div class="list">${state.photos.slice().sort((a, b) => b.created - a.created).map(p => {
@@ -664,7 +713,7 @@ function openList(tab = listTab) {
     <div class="field"><label for="gName">Name des Gartens</label><input type="text" id="gName" value="${esc(g.name)}"></div>
     <div class="tabs" role="tablist">
       <button class="tab" role="tab" data-tab="features" aria-selected="${tab === 'features'}">Elemente ${g.features.length}</button>
-      <button class="tab" role="tab" data-tab="tasks" aria-selected="${tab === 'tasks'}">Aufgaben ${openTasks.length}</button>
+      <button class="tab" role="tab" data-tab="tasks" aria-selected="${tab === 'tasks'}">Aufgaben ${nowTasks.length}</button>
       <button class="tab" role="tab" data-tab="photos" aria-selected="${tab === 'photos'}">Fotos ${state.photos.length}</button>
     </div>
     ${body}
@@ -672,6 +721,7 @@ function openList(tab = listTab) {
     const gn = root.querySelector('#gName');
     gn.onchange = () => { g.name = gn.value.trim() || 'Mein Garten'; $('#gardenName').textContent = g.name; saveGarden(); };
     root.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => openList(b.dataset.tab));
+    root.querySelectorAll('[data-tf]').forEach(b => b.onclick = () => { taskFilter = b.dataset.tf; openList('tasks'); });
     root.querySelectorAll('[data-fid]').forEach(b => b.onclick = () => openFeature(b.dataset.fid));
     root.querySelectorAll('[data-pid]').forEach(b => b.onclick = () => openPhoto(b.dataset.pid));
     root.querySelectorAll('[data-done]').forEach(cb => cb.onchange = () => {

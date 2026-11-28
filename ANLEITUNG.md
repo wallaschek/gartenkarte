@@ -29,6 +29,10 @@ Danach die Adresse in Chrome auf dem Handy öffnen → Menü → „Zum Startbil
 
 Ist die GPS-Position beim Auslösen ungenauer als ±10 m (oder fehlt sie ganz), erscheint in der Kamera ein Hinweis mit **„Position von Hand setzen“**. Damit schließt sich die Kamera, das Foto erscheint als ziehbarer Punkt auf der Karte, und du schiebst ihn an die Stelle, an der du standest. Mit **„Später“** bleibt das Foto in der Liste als „Position prüfen“ markiert; im Foto selbst kannst du die Position dann setzen oder mit „Passt so“ bestätigen. Im KI-Export steht bei solchen Fotos `position.unsure: true`.
 
+## Aufgaben nach Zeitpunkt (ab Version 2.4)
+
+Die Aufgabenliste zeigt standardmäßig nur, was **jetzt** dran ist. Mit „Alle“ siehst du auch spätere Aufgaben, jeweils mit „ab März 2027“ o. ä. Den Zeitpunkt erkennt die App aus dem Text (Monatsnamen, „Frühjahr“, „Sommer“, „Herbst“, „Winter“, „nach dem Frost“, „Ende/Mitte März“), bei KI-Aufgaben liefert Claude ein Startdatum. Im Element kannst du das Datum („ab“) pro Aufgabe ändern oder leeren (= sofort). Die Zahl am Element in der Liste zählt nur Aufgaben, die jetzt dran sind.
+
 ## KI (ab Version 1.1)
 
 Unten auf **KI** tippen und einen eigenen Anthropic-API-Schlüssel eintragen (console.anthropic.com → API Keys, Guthaben nötig). Der Schlüssel bleibt auf dem Handy. Beim Export lässt er sich per Häkchen „API-Schlüssel mit exportieren“ mitsichern (eigene Datei `.gartenkarte/api-keys.json`) und wird beim Einlesen wiederhergestellt. So ein ZIP nicht an eine KI oder andere weitergeben.

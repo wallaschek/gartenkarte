@@ -98,8 +98,8 @@ const IDENTIFY_SCHEMA = {
     tasks: {
       type: 'array',
       items: {
-        type: 'object', additionalProperties: false, required: ['text', 'when', 'feature_id'],
-        properties: { text: { type: 'string' }, when: { type: 'string', description: 'z. B. "jetzt", "März", "nach dem Frost"' }, feature_id: nullable('string') },
+        type: 'object', additionalProperties: false, required: ['text', 'when', 'start_date', 'feature_id'],
+        properties: { text: { type: 'string' }, when: { type: 'string', description: 'z. B. "jetzt", "März", "nach dem Frost"' }, start_date: { ...nullable('string'), description: 'frühester sinnvoller Tag als YYYY-MM-DD; null = sofort' }, feature_id: nullable('string') },
       },
     },
   },
@@ -113,7 +113,7 @@ const UPDATE_SCHEMA = {
       type: 'array',
       items: {
         type: 'object', additionalProperties: false,
-        required: ['kind', 'feature_id', 'category', 'name', 'species', 'notes', 'geometry_type', 'local_coords_m', 'task', 'photo_ids', 'confidence', 'reason'],
+        required: ['kind', 'feature_id', 'category', 'name', 'species', 'notes', 'geometry_type', 'local_coords_m', 'task', 'task_start_date', 'photo_ids', 'confidence', 'reason'],
         properties: {
           kind: { type: 'string', enum: ['neu', 'aendern', 'aufgabe'], description: 'neu = neues Element, aendern = vorhandenes Element ergänzen, aufgabe = Pflegeaufgabe' },
           feature_id: { ...nullable('string'), description: 'bei aendern/aufgabe die id des vorhandenen Elements' },
@@ -124,6 +124,7 @@ const UPDATE_SCHEMA = {
           geometry_type: { type: 'string', enum: ['point', 'polygon', 'line', 'none'] },
           local_coords_m: { type: 'array', items: { type: 'array', items: { type: 'number' } }, description: 'bei neu: [east_m, north_m]-Paare; bei aendern: ein Paar mit der geschätzten Lage der gesehenen Pflanze; bei aufgabe leer' },
           task: { ...nullable('string'), description: 'bei aufgabe: Aufgabentext mit Zeitpunkt' },
+          task_start_date: { ...nullable('string'), description: 'bei aufgabe: frühester sinnvoller Tag als YYYY-MM-DD; null = sofort' },
           photo_ids: { type: 'array', items: { type: 'string' } },
           confidence: { type: 'string', enum: ['hoch', 'mittel', 'niedrig'] },
           reason: { type: 'string', description: 'kurze Begründung' },
@@ -221,6 +222,11 @@ function plantButtons(p, pl, i) {
   h += `<span class="row" style="margin-top:6px"><button class="btn small${cands.length ? '' : ' primary'}" data-aipoint="${i}">Als neue Pflanze anlegen</button></span>`;
   return h;
 }
+/* Startdatum einer KI-Aufgabe: Datum der KI, sonst aus dem Text geschätzt */
+function aiStart(iso, text) {
+  if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) { const ts = new Date(iso + 'T00:00').getTime(); return ts > Date.now() ? ts : null; }
+  return parseTaskStart(text);
+}
 function confBadge(c) { return `<span class="badge ${c === 'hoch' ? 'ok' : c === 'niedrig' ? 'low' : ''}">${esc(c)}</span>`; }
 
 /* Abschnitt im Foto-Detail */
@@ -281,7 +287,7 @@ async function wireAiPhoto(root, p) {
   root.querySelectorAll('[data-aitask]').forEach(b => b.onclick = () => {
     const t = p.ai.tasks[+b.dataset.aitask];
     const f = t.feature_id ? state.garden.features.find(x => x.id === t.feature_id) : (p.featureId ? state.garden.features.find(x => x.id === p.featureId) : null);
-    (f ? f.tasks : state.garden.tasks).push({ id: uid(), text: `${t.text} (${t.when})`, done: false, created: Date.now(), source: 'ki' });
+    (f ? f.tasks : state.garden.tasks).push({ id: uid(), text: `${t.text} (${t.when})`, done: false, created: Date.now(), source: 'ki', start: aiStart(t.start_date, `${t.text} (${t.when})`) });
     saveGarden(); b.disabled = true; b.textContent = 'Hinzugefügt';
   });
 }
@@ -396,7 +402,7 @@ function acceptProposal(pr, asNew = false) {
   if (pr.kind === 'neu') {
     if (!pr.coords?.length) return toast('Keine Lage angegeben.');
     const type = pr.geometry_type === 'polygon' && pr.coords.length >= 3 ? 'polygon' : pr.geometry_type === 'line' && pr.coords.length >= 2 ? 'line' : 'point';
-    g.features.push({ id: uid(), type, coords: type === 'point' ? [pr.coords[0]] : pr.coords, category: pr.category, name: pr.name, species: pr.species || '', notes: note, tasks: pr.task ? [{ id: uid(), text: pr.task, done: false, created: Date.now() }] : [], created: Date.now(), source: 'ki' });
+    g.features.push({ id: uid(), type, coords: type === 'point' ? [pr.coords[0]] : pr.coords, category: pr.category, name: pr.name, species: pr.species || '', notes: note, tasks: pr.task ? [{ id: uid(), text: pr.task, done: false, created: Date.now(), start: aiStart(pr.task_start_date, pr.task) }] : [], created: Date.now(), source: 'ki' });
   } else if (pr.kind === 'aendern') {
     if (asNew) {
       const loc = proposalLocation(pr), c = map.getCenter();
@@ -410,7 +416,7 @@ function acceptProposal(pr, asNew = false) {
     f.notes = [f.notes, `${fmtDate(Date.now())}: ${note}`].filter(Boolean).join('\n'); f.updated = Date.now();
   } else {
     const f = pr.feature_id ? g.features.find(x => x.id === pr.feature_id) : null;
-    (f ? f.tasks : g.tasks).push({ id: uid(), text: pr.task || pr.name, done: false, created: Date.now(), source: 'ki' });
+    (f ? f.tasks : g.tasks).push({ id: uid(), text: pr.task || pr.name, done: false, created: Date.now(), source: 'ki', start: aiStart(pr.task_start_date, pr.task || pr.name) });
   }
   dropProposal(pr.id);
   renderFeatures();

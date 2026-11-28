@@ -186,6 +186,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .task input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--ok); flex: none; }
 .task span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .task.done span { text-decoration: line-through; color: var(--muted); }
+.task .tstart, .row .tstart { flex: none; width: 128px; font-size: 12px; padding: 4px 6px; border: 1px solid var(--line, #d6dccf); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.badge.later { background: color-mix(in srgb, #7a5fb0 20%, transparent); color: #7a5fb0; }
+.seg { display: inline-flex; background: var(--surface-2); padding: 3px; border-radius: 10px; gap: 2px; }
+.segbtn { border: 0; background: transparent; padding: 5px 12px; border-radius: 8px; font-weight: 600; font-size: 13px; color: var(--muted); }
+.segbtn[aria-pressed=true] { background: var(--surface); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,.12); }
+.linkbtn { border: 0; background: none; padding: 0; color: var(--accent, #b8612e); font: inherit; font-weight: 600; text-decoration: underline; }
 .task button { border: 0; background: none; color: var(--muted); padding: 4px 6px; }
 
 .thumbs { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: 6px; }
