@@ -25,6 +25,10 @@ Danach die Adresse in Chrome auf dem Handy öffnen → Menü → „Zum Startbil
 - Kompass ±5–15°, Metall und Stahlbeton stören. Vorher das Handy einmal in einer Acht bewegen.
 - Für echte 3D-Modelle (Photogrammetrie) braucht es viele überlappende Fotos (60–80 % Überlappung) aus verschiedenen Positionen.
 
+## Ungenaues GPS (ab Version 2.2)
+
+Ist die GPS-Position beim Auslösen ungenauer als ±10 m (oder fehlt sie ganz), erscheint in der Kamera ein Hinweis mit **„Position von Hand setzen“**. Damit schließt sich die Kamera, das Foto erscheint als ziehbarer Punkt auf der Karte, und du schiebst ihn an die Stelle, an der du standest. Mit **„Später“** bleibt das Foto in der Liste als „Position prüfen“ markiert; im Foto selbst kannst du die Position dann setzen oder mit „Passt so“ bestätigen. Im KI-Export steht bei solchen Fotos `position.unsure: true`.
+
 ## KI (ab Version 1.1)
 
 Unten auf **KI** tippen und einen eigenen Anthropic-API-Schlüssel eintragen (console.anthropic.com → API Keys, Guthaben nötig). Der Schlüssel bleibt auf dem Handy. Beim Export lässt er sich per Häkchen „API-Schlüssel mit exportieren“ mitsichern (eigene Datei `.gartenkarte/api-keys.json`) und wird beim Einlesen wiederhergestellt. So ein ZIP nicht an eine KI oder andere weitergeben.

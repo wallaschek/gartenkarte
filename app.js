@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal im Browser (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '2.1.0';
+const APP_VERSION = '2.2.0';
 const SCHEMA = 'gartenkarte/1';
 // Magnetische Missweisung Paderborn, Ende 2026 ca. +3,6° (Ost). Kompass zeigt magnetisch Nord.
 const DECLINATION_DEG = 3.6;
@@ -657,7 +657,7 @@ function openList(tab = listTab) {
     body = state.photos.length ? `<div class="list">${state.photos.slice().sort((a, b) => b.created - a.created).map(p => {
       const f = g.features.find(x => x.id === p.featureId);
       const h = p.orientation?.heading_true;
-      return `<button class="item" data-pid="${p.id}"><img alt="" src="${photoSrc(p)}"><span class="tx"><b>${esc(fmtDate(p.created))}${p.blob ? '' : ' · Bild fehlt'}</b><span>${h != null ? Math.round(h) + '° ' + cardinal(h) : 'Richtung fehlt'} · ${p.gps ? '± ' + Math.round(p.gps.accuracy) + ' m' : 'ohne GPS'}${f ? ' · ' + esc(f.name || catById(f.category).name) : ''}</span></span></button>`;
+      return `<button class="item" data-pid="${p.id}"><img alt="" src="${photoSrc(p)}"><span class="tx"><b>${esc(fmtDate(p.created))}${p.blob ? '' : ' · Bild fehlt'}${p.positionCheck ? ' · Position prüfen' : ''}</b><span>${h != null ? Math.round(h) + '° ' + cardinal(h) : 'Richtung fehlt'} · ${p.gps ? '± ' + Math.round(p.gps.accuracy) + ' m' : 'ohne GPS'}${f ? ' · ' + esc(f.name || catById(f.category).name) : ''}</span></span></button>`;
     }).join('')}</div>` : '<p class="muted">Noch keine Fotos. Tippe unten auf „Foto“.</p>';
   }
   openSheet(`
@@ -686,6 +686,8 @@ function openList(tab = listTab) {
 }
 
 /* ---------- Kamera ---------- */
+/* Ab dieser Ungenauigkeit (Meter) wird beim Foto gewarnt und Setzen von Hand angeboten */
+const GPS_WARN_M = 10;
 let camOpen = false, camStream = null, imageCapture = null, shotsThisSession = 0;
 $('#navCamera').onclick = openCamera;
 async function openCamera() {
@@ -710,7 +712,7 @@ async function openCamera() {
   try { await navigator.wakeLock?.request('screen'); } catch (e) { /* egal */ }
 }
 function closeCamera() {
-  camOpen = false; $('#camera').hidden = true;
+  camOpen = false; $('#camera').hidden = true; $('#camAsk').hidden = true;
   camStream?.getTracks().forEach(t => t.stop()); camStream = null; imageCapture = null;
   renderPhotos();
 }
@@ -741,7 +743,7 @@ function updateCamReadout() {
   } else warn.push('Warte auf Kompass …');
   if (f) $('#camGps').textContent = `± ${Math.round(f.accuracy)} m`;
   else warn.push('Warte auf GPS …');
-  if (f && f.accuracy > 15) warn.push('GPS ungenau. Kurz warten oder Position später auf der Karte korrigieren.');
+  if (f && f.accuracy > GPS_WARN_M) warn.push(`GPS ungenau (± ${Math.round(f.accuracy)} m). Kurz warten oder danach die Position von Hand setzen.`);
   $('#camWarn').hidden = !warn.length; $('#camWarn').textContent = warn.join(' ');
 }
 $('#camShoot').onclick = async () => {
@@ -767,16 +769,26 @@ $('#camShoot').onclick = async () => {
     shotsThisSession++;
     $('#camLast').style.backgroundImage = `url(${URL.createObjectURL(p.thumb)})`;
     $('#camLast').innerHTML = `<b>${shotsThisSession}</b>`;
+    if (p.positionCheck) askPosition(p); else $('#camAsk').hidden = true;
   } catch (e) {
     toast('Foto fehlgeschlagen: ' + e.message);
   } finally { btn.disabled = false; }
 };
+/* Nach dem Auslösen: Warnung bei ungenauem oder fehlendem GPS, Angebot zum Setzen von Hand */
+function askPosition(p) {
+  $('#camAskText').innerHTML = p.gps
+    ? `<b>GPS ungenau: ± ${Math.round(p.gps.accuracy)} m.</b> Das Foto könnte am falschen Ort auf der Karte landen.`
+    : '<b>Keine GPS-Position.</b> Das Foto hat noch keinen Ort auf der Karte.';
+  $('#camAsk').hidden = false;
+  $('#camAskLater').onclick = () => { $('#camAsk').hidden = true; toast('Das Foto ist in der Liste als „Position prüfen“ markiert.'); };
+  $('#camAskSet').onclick = () => { closeCamera(); startPhotoDrag(p.id); };
+}
 // Fallback: native Kamera-App
 $('#fileCapture').onchange = async (e) => {
   const file = e.target.files[0]; e.target.value = ''; if (!file) return;
   const p = await savePhoto(file, bestFix(), null, { method: 'Kamera-App (Datei)' });
   renderPhotos(); openPhoto(p.id);
-  toast('Blickrichtung fehlt. Bitte im Foto per Regler einstellen.', 4000);
+  toast(p.positionCheck ? 'GPS ungenau und Blickrichtung fehlt. Bitte beides im Foto prüfen.' : 'Blickrichtung fehlt. Bitte im Foto per Regler einstellen.', 4000);
 };
 
 async function imageSize(blob) {
@@ -836,6 +848,7 @@ async function savePhoto(blob, fix, orient, capture) {
     note: '',
     featureId: fix ? featureAt(fix.lat, fix.lon) : null,
   };
+  if (!fix || !(fix.accuracy <= GPS_WARN_M)) p.positionCheck = true;
   await DB.putBlob(id, blob, thumb);
   state.photos.push(p);
   await DB.putPhoto(p);
@@ -862,6 +875,7 @@ function openPhoto(id, confirmDelete = false) {
       <dt>Neigung / Roll</dt><dd>${o.pitch != null ? `${fmtNum(o.pitch, 0)}° / ${fmtNum(o.roll, 0)}°` : '–'}</dd>
     </dl>
     <div class="field"><label for="hdRange">Blickrichtung korrigieren</label><input type="range" id="hdRange" min="0" max="359" step="1" value="${Math.round(h ?? 0)}"></div>
+    ${p.positionCheck ? `<div class="poscheck"><span class="small"><b>Position prüfen:</b> ${p.gps ? `GPS war ungenau (± ${Math.round(p.gps.accuracy)} m).` : 'Beim Aufnehmen gab es keine GPS-Position.'} Verschiebe den Punkt an die Stelle, an der du standest.</span><div class="row"><button class="btn small primary" id="posCheckSet">Position von Hand setzen</button><button class="btn small" id="posCheckOk">Passt so</button></div></div>` : ''}
     <div class="row"><button class="btn small" id="posDrag">${photoDrag ? 'Position fertig' : 'Position auf Karte verschieben'}</button>${p.position?.source === 'manuell' && p.gps ? '<button class="btn small" id="posReset">GPS-Position wiederherstellen</button>' : ''}</div>
     ${typeof aiPhotoSection === 'function' ? aiPhotoSection(p) : ''}
     <div class="field"><label for="pFeat">Gehört zu</label><select id="pFeat">${featOpts}</select></div>
@@ -883,19 +897,12 @@ function openPhoto(id, confirmDelete = false) {
     root.querySelector('#pNote').onchange = e => { p.note = e.target.value.trim(); save(); };
     root.querySelector('#posDrag').onclick = () => {
       if (photoDrag) { photoDrag.remove(); photoDrag = null; openPhoto(id); return; }
-      const start = pos ? [pos.lat, pos.lon] : map.getCenter();
-      photoDrag = L.marker(start, { draggable: true, zIndexOffset: 2000, icon: L.divIcon({ className: '', html: '<div class="vtx"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map);
-      map.panTo(start);
-      photoDrag.on('dragend', () => {
-        const ll = photoDrag.getLatLng();
-        p.position = { lat: ll.lat, lon: ll.lng, source: 'manuell' };
-        p.featureId = featureAt(ll.lat, ll.lng) || p.featureId;
-        save(); renderPhotos(); toast('Position übernommen');
-      });
-      $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true;
-      toast('Punkt an die richtige Stelle ziehen, dann unten auf „Fertig“.', 4000);
-      showDragDone(id);
+      startPhotoDrag(id);
     };
+    const pcs = root.querySelector('#posCheckSet');
+    if (pcs) pcs.onclick = () => startPhotoDrag(id);
+    const pco = root.querySelector('#posCheckOk');
+    if (pco) pco.onclick = () => { delete p.positionCheck; save(); renderPhotos(); openPhoto(id); };
     const rs = root.querySelector('#posReset');
     if (rs) rs.onclick = () => { p.position = { lat: p.gps.lat, lon: p.gps.lon, source: 'gps' }; save(); renderPhotos(); openPhoto(id); };
     root.querySelector('#pDel').onclick = () => openPhoto(id, true);
@@ -909,6 +916,25 @@ function openPhoto(id, confirmDelete = false) {
     }
   });
   if (pos) map.panTo([pos.lat, pos.lon]);
+}
+/* Fotostandort von Hand setzen: ziehbarer Punkt auf der Karte */
+function startPhotoDrag(id) {
+  const p = state.photos.find(x => x.id === id); if (!p) return;
+  if (photoDrag) { photoDrag.remove(); photoDrag = null; }
+  const pos = photoPos(p);
+  const start = pos ? [pos.lat, pos.lon] : map.getCenter();
+  photoDrag = L.marker(start, { draggable: true, zIndexOffset: 2000, icon: L.divIcon({ className: '', html: '<div class="vtx"></div>', iconSize: [18, 18], iconAnchor: [9, 9] }) }).addTo(map);
+  map.panTo(start);
+  photoDrag.on('dragend', () => {
+    const ll = photoDrag.getLatLng();
+    p.position = { lat: ll.lat, lon: ll.lng, source: 'manuell' };
+    p.featureId = featureAt(ll.lat, ll.lng) || p.featureId;
+    delete p.positionCheck;
+    DB.putPhoto(p); renderPhotos(); toast('Position übernommen');
+  });
+  $('#sheet').hidden = true; $('#sheetBackdrop').hidden = true;
+  toast(pos ? 'Punkt an die richtige Stelle ziehen, dann unten auf „Fertig“.' : 'Kein GPS: Der Punkt steht in der Kartenmitte. An die richtige Stelle ziehen, dann „Fertig“.', 4500);
+  showDragDone(id);
 }
 function showDragDone(id) {
   $('#drawBar').hidden = false; $('#bottomBar').style.visibility = 'hidden';
@@ -1016,7 +1042,7 @@ function photoRecord(p, file) {
   const pos = photoPos(p);
   return {
     id: p.id, file, taken_at: new Date(p.created).toISOString(), width: p.width, height: p.height,
-    position: pos ? { lat: +pos.lat.toFixed(8), lon: +pos.lon.toFixed(8), source: p.position?.source || 'gps', ...enu(pos.lat, pos.lon) } : null,
+    position: pos ? { lat: +pos.lat.toFixed(8), lon: +pos.lon.toFixed(8), source: p.position?.source || 'gps', unsure: !!p.positionCheck, ...enu(pos.lat, pos.lon) } : null,
     gps_raw: p.gps, accuracy_m: p.gps?.accuracy ?? null,
     camera: {
       heading_true_deg: p.orientation?.heading_true != null ? +p.orientation.heading_true.toFixed(1) : null,

@@ -236,6 +236,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .tape-needle { position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #ff8a4c; }
 .cam-readout { display: flex; justify-content: space-between; gap: 8px; font: 600 14px/1.2 var(--mono); font-variant-numeric: tabular-nums; text-shadow: 0 1px 3px #000; flex-wrap: wrap; }
 .cam-warn { background: rgba(178,59,50,.85); padding: 8px 10px; border-radius: 8px; font-size: 13px; }
+.cam-ask { position: absolute; left: 12px; right: 12px; bottom: calc(env(safe-area-inset-bottom, 0px) + 130px); z-index: 2; background: rgba(20,24,20,.92); border: 1px solid #e0a93b; border-radius: 12px; padding: 12px; font-size: 14px; display: flex; flex-direction: column; gap: 10px; }
+.cam-ask[hidden] { display: none; }
+.cam-ask .btn:not(.primary) { background: rgba(255,255,255,.14); color: #fff; border-color: rgba(255,255,255,.35); }
+.cam-ask .btn.primary { background: #e0a93b; color: #1b1b1b; border-color: #e0a93b; }
+.poscheck { border: 1px solid var(--warn, #c98a1b); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
 .horizon { position: absolute; left: 15%; right: 15%; top: 50%; height: 0; pointer-events: none; }
 .hline { height: 2px; background: rgba(255,255,255,.7); box-shadow: 0 0 3px #000; transform-origin: center; }
 .cam-bottom {
