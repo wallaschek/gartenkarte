@@ -111,7 +111,7 @@ function stopSubscription() { try { Sync.unsub?.(); } catch (e) { /* */ } Sync.u
 /* ---------- Datensätze ---------- */
 const stable = v => JSON.stringify(v, (k, x) => (x && typeof x === 'object' && !Array.isArray(x)) ? Object.keys(x).sort().reduce((o, key) => (o[key] = x[key], o), {}) : x);
 const GARDEN_FIELDS = ['name', 'origin', 'tasks'];
-const PHOTO_LOCAL = ['blob', 'thumb', 'gardenId', 'aiMapRun'];
+const PHOTO_LOCAL = ['blob', 'thumb', 'gardenId', 'aiMapRun', 'blobLost'];
 function photoData(p) { const d = {}; for (const k of Object.keys(p)) if (!PHOTO_LOCAL.includes(k) && p[k] !== undefined) d[k] = p[k]; return d; }
 function localRecords() {
   const g = state.garden, m = new Map();
@@ -157,11 +157,21 @@ async function applyRecord(kind, id, data) {
     const i = state.photos.findIndex(x => x.id === id);
     if (!data) { if (i >= 0) { state.photos.splice(i, 1); await DB.delPhoto(id); } return; }
     if (i >= 0) { const p = state.photos[i]; const keep = { blob: p.blob, thumb: p.thumb, gardenId: p.gardenId, aiMapRun: p.aiMapRun }; for (const k of Object.keys(p)) delete p[k]; Object.assign(p, data, keep); await DB.putPhoto(p); return; }
-    const blob = await Sync.backend.downloadPhoto(g.id, id);
-    const jpg = new Blob([blob], { type: 'image/jpeg' });
-    const p = { ...data, gardenId: g.id, blob: jpg, thumb: await makeThumb(jpg), mime: 'image/jpeg' };
+    const p = { ...data, gardenId: g.id, blob: null, thumb: null, mime: 'image/jpeg' };
+    await fetchPhotoBlob(p);
     state.photos.push(p); await DB.putPhoto(p);
   }
+}
+
+async function fetchPhotoBlob(p) {
+  try {
+    const blob = await Sync.backend.downloadPhoto(state.garden.id, p.id);
+    const buf = await blob.arrayBuffer();
+    const jpg = new Blob([buf], { type: 'image/jpeg' });
+    p.blob = jpg; p.thumb = await makeThumb(jpg); delete p.blobLost;
+    await DB.putBlob(p.id, p.blob, p.thumb);
+    return true;
+  } catch (e) { console.warn('Foto nicht ladbar', p.id, e); return false; }
 }
 
 async function uploadBlob(p) {
@@ -225,12 +235,20 @@ async function syncNow() {
       renderFeatures(); renderPhotos(); if (typeof renderProposals === 'function') renderProposals();
       $('#gardenName').textContent = g.name;
     }
+    // 1b. Lokal verlorene Bilddateien aus der Cloud nachladen
+    let healed = 0;
+    for (const p of state.photos) if (!p.blob && meta.base[p.id]) { if (await fetchPhotoBlob(p)) { healed++; Sync.applying = true; try { await DB.putPhoto(p); } finally { Sync.applying = false; } } }
+    if (healed) { renderPhotos(); toast(`${healed} verlorene${healed > 1 ? '' : 's'} Foto${healed > 1 ? 's' : ''} aus der Cloud wiederhergestellt`); }
     // 2. Senden
     const recs = localRecords(), out = [], uploads = [];
     for (const [id, r] of recs) {
       const j = stable(r.data);
       if (meta.base[id]?.j === j) continue;
-      if (r.kind === 'photo' && meta.base[id] === undefined) uploads.push(state.photos.find(p => p.id === id));
+      if (r.kind === 'photo' && meta.base[id] === undefined) {
+        const p = state.photos.find(x => x.id === id);
+        if (!p.blob) continue; // Bilddatei fehlt und war nie in der Cloud: nicht hochladen
+        uploads.push(p);
+      }
       out.push({ id, kind: r.kind, data: r.data, deleted: false, client_updated_at: Date.now(), _json: j });
     }
     for (const id of Object.keys(meta.base)) if (!recs.has(id)) out.push({ id, kind: meta.base[id].k, data: null, deleted: true, client_updated_at: Date.now(), _json: null });

@@ -171,6 +171,7 @@ async function callClaude({ content, schema, effort }) {
 
 /* ---------- Pflanzen auf einem Foto bestimmen ---------- */
 async function identifyPhoto(p) {
+  if (!p.blob) throw new AiError('Die Bilddatei dieses Fotos fehlt auf diesem Gerät.');
   const img = await imageForAi(p.blob);
   const ctx = { photo: photoContext(p), garden_features: gardenContext() };
   const res = await callClaude({
@@ -188,6 +189,7 @@ async function identifyPhoto(p) {
 async function plantnetIdentify(p) {
   const s = await aiSettings();
   if (!s.plantnetKey) throw new AiError('Kein Pl@ntNet-Schlüssel hinterlegt.');
+  if (!p.blob) throw new AiError('Die Bilddatei dieses Fotos fehlt auf diesem Gerät.');
   const img = await imageForAi(p.blob, 1280);
   const fd = new FormData();
   fd.append('images', img.blob, 'foto.jpg');
@@ -305,7 +307,9 @@ async function updateMapFromPhotos(photoList, onStatus) {
   const content = [];
   for (let i = 0; i < photoList.length; i++) {
     onStatus?.(`Bereite Foto ${i + 1} von ${photoList.length} vor …`);
-    const p = photoList[i], img = await imageForAi(p.blob, 1280);
+    const p = photoList[i];
+    if (!p.blob) continue;
+    const img = await imageForAi(p.blob, 1280);
     content.push({ type: 'text', text: `Foto ${i + 1}: ${JSON.stringify(photoContext(p))}` });
     content.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: img.data } });
   }
@@ -367,7 +371,7 @@ async function openAiSheet(focusId) {
     <h2>KI</h2>
     <h3>Karte aus Fotos aktualisieren</h3>
     <p class="small muted">Wähle Fotos aus. Claude vergleicht sie mit dem Grundriss und macht Vorschläge, die du einzeln übernimmst. Höchstens 8 Fotos auf einmal.</p>
-    ${state.photos.length ? `<div class="thumbs" id="pickPhotos">${state.photos.slice().sort((a, b) => b.created - a.created).slice(0, 40).map(p => `<label class="pick"><input type="checkbox" value="${p.id}" ${pending.slice(0, 8).includes(p) ? 'checked' : ''}><img alt="" src="${objUrl(p.thumb || p.blob)}">${p.aiMapRun ? '<span class="done-mark">✓</span>' : ''}</label>`).join('')}</div>
+    ${state.photos.length ? `<div class="thumbs" id="pickPhotos">${state.photos.slice().sort((a, b) => b.created - a.created).slice(0, 40).map(p => `<label class="pick"><input type="checkbox" value="${p.id}" ${pending.slice(0, 8).includes(p) ? 'checked' : ''}><img alt="" src="${photoSrc(p)}">${p.aiMapRun ? '<span class="done-mark">✓</span>' : ''}</label>`).join('')}</div>
     <div class="row"><button class="btn accent" id="aiRun">Auswerten</button><span class="small muted" id="aiRunStatus"></span></div>` : '<p class="muted">Noch keine Fotos.</p>'}
     ${g.lastAiRun ? `<p class="small"><b>Letzte Auswertung:</b> ${esc(g.lastAiRun.summary)} <span class="muted">(${esc(fmtDate(g.lastAiRun.at))})</span></p>` : ''}
     <h3>Vorschläge (${list.length})</h3>

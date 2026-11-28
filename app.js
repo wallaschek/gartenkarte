@@ -2,7 +2,7 @@
    Alle Daten bleiben lokal im Browser (IndexedDB). */
 'use strict';
 
-const APP_VERSION = '2.0.0';
+const APP_VERSION = '2.1.0';
 const SCHEMA = 'gartenkarte/1';
 // Magnetische Missweisung Paderborn, Ende 2026 ca. +3,6° (Ost). Kompass zeigt magnetisch Nord.
 const DECLINATION_DEG = 3.6;
@@ -47,11 +47,13 @@ const DB = (() => {
   function open() {
     if (dbp) return dbp;
     dbp = new Promise((res, rej) => {
-      const r = indexedDB.open('gartenkarte', 1);
+      const r = indexedDB.open('gartenkarte', 2);
       r.onupgradeneeded = () => {
         const d = r.result;
-        d.createObjectStore('kv');
-        d.createObjectStore('photos', { keyPath: 'id' });
+        if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
+        if (!d.objectStoreNames.contains('photos')) d.createObjectStore('photos', { keyPath: 'id' });
+        // Bilddateien getrennt von den Metadaten: werden einmal geschrieben und nie neu gespeichert
+        if (!d.objectStoreNames.contains('blobs')) d.createObjectStore('blobs', { keyPath: 'id' });
       };
       r.onsuccess = () => res(r.result);
       r.onerror = () => rej(r.error);
@@ -76,12 +78,46 @@ const DB = (() => {
     set: (k, v) => tx('kv', 'readwrite', s => { s.put(v, k); }),
     del: (k) => tx('kv', 'readwrite', s => { s.delete(k); }),
     allPhotos: () => tx('photos', 'readonly', s => req(s.getAll())),
-    photos: async (gid) => (await tx('photos', 'readonly', s => req(s.getAll()))).filter(p => p.gardenId === gid),
-    putPhoto: async (p) => { await tx('photos', 'readwrite', s => { s.put(p); }); localChanged(); },
-    delPhoto: async (id) => { await tx('photos', 'readwrite', s => { s.delete(id); }); localChanged(); },
+    // Metadaten der Fotos eines Gartens, Bilddateien werden dazugehängt (nur im Speicher)
+    photos: async (gid) => {
+      await migrateBlobs();
+      const metas = (await tx('photos', 'readonly', s => req(s.getAll()))).filter(p => p.gardenId === gid);
+      const blobs = new Map((await tx('blobs', 'readonly', s => req(s.getAll()))).map(b => [b.id, b]));
+      for (const p of metas) { const b = blobs.get(p.id); p.blob = b?.blob || null; p.thumb = b?.thumb || null; }
+      return metas;
+    },
+    // Nur Metadaten speichern; blob/thumb werden nie mitgeschrieben
+    putPhoto: async (p) => { const { blob, thumb, ...meta } = p; await tx('photos', 'readwrite', s => { s.put(meta); }); localChanged(); },
+    putBlob: (id, blob, thumb) => tx('blobs', 'readwrite', s => { s.put({ id, blob, thumb }); }),
+    delPhoto: async (id) => { await tx('photos', 'readwrite', s => { s.delete(id); }); await tx('blobs', 'readwrite', s => { s.delete(id); }); localChanged(); },
+    rawPhotos: () => tx('photos', 'readonly', s => req(s.getAll())),
+    rawPutPhoto: (p) => tx('photos', 'readwrite', s => { s.put(p); }),
     clearPhotos: () => tx('photos', 'readwrite', s => { s.clear(); }),
   };
 })();
+
+/* Umzug aus Version < 2.1: Bilder lagen im Foto-Datensatz und wurden bei jeder Änderung neu geschrieben.
+   Auf manchen Android-Geräten gingen sie dabei verloren. Jetzt: Kopie in den eigenen Speicher 'blobs'. */
+let blobMigration = null;
+function migrateBlobs() {
+  if (!blobMigration) blobMigration = (async () => {
+    const all = await DB.rawPhotos();
+    for (const rec of all) {
+      if (!('blob' in rec) && !('thumb' in rec)) continue;
+      const copy = async b => { if (!b) return null; try { const buf = await b.arrayBuffer(); return buf.byteLength ? new Blob([buf], { type: b.type || 'image/jpeg' }) : null; } catch (e) { return null; } };
+      const blob = await copy(rec.blob), thumb = await copy(rec.thumb);
+      if (blob || thumb) await DB.putBlob(rec.id, blob || thumb, thumb || (blob ? await makeThumb(blob).catch(() => null) : null));
+      const { blob: _b, thumb: _t, ...meta } = rec;
+      if (!blob) meta.blobLost = !thumb ? 'ganz' : 'nur Vorschau';
+      await DB.rawPutPhoto(meta);
+    }
+  })();
+  return blobMigration;
+}
+/* Prüft, ob die Bilddateien lesbar sind (liest nur die ersten Bytes) */
+async function blobReadable(b) { if (!b) return false; try { await b.slice(0, 64).arrayBuffer(); return true; } catch (e) { return false; } }
+const MISSING_IMG = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 90"><rect width="120" height="90" fill="#cfd8cc"/><path d="M40 60l14-18 10 12 8-9 14 15z" fill="#93a394"/><circle cx="80" cy="32" r="7" fill="#93a394"/><path d="M20 80 100 10" stroke="#b23b32" stroke-width="4"/></svg>');
+function photoSrc(p, full) { const b = full ? (p.blob || p.thumb) : (p.thumb || p.blob); return b ? objUrl(b) : MISSING_IMG; }
 
 /* ---------- Zustand ---------- */
 const state = {
@@ -568,7 +604,7 @@ function openFeature(id, confirmDelete = false) {
     <h3>Aufgaben</h3>
     <div id="taskBox">${taskListHtml(f.tasks)}</div>
     <h3>Fotos (${photos.length})</h3>
-    <div class="thumbs">${photos.map(p => `<img data-pid="${p.id}" alt="Foto vom ${esc(fmtDate(p.created))}" src="${objUrl(p.thumb || p.blob)}">`).join('')}</div>
+    <div class="thumbs">${photos.map(p => `<img data-pid="${p.id}" alt="Foto vom ${esc(fmtDate(p.created))}" src="${photoSrc(p)}">`).join('')}</div>
     ${photos.length ? '' : '<p class="small muted">Fotos, die du innerhalb dieser Fläche aufnimmst, werden automatisch zugeordnet.</p>'}
     ${confirmDelete ? `<div class="confirm"><b>„${esc(f.name || c.name)}“ wirklich löschen?</b><span class="small muted">Fotos bleiben erhalten, nur die Zuordnung entfällt.</span><div class="row end"><button class="btn" id="delNo">Behalten</button><button class="btn danger" id="delYes">Löschen</button></div></div>` : ''}
     <div class="row">
@@ -621,7 +657,7 @@ function openList(tab = listTab) {
     body = state.photos.length ? `<div class="list">${state.photos.slice().sort((a, b) => b.created - a.created).map(p => {
       const f = g.features.find(x => x.id === p.featureId);
       const h = p.orientation?.heading_true;
-      return `<button class="item" data-pid="${p.id}"><img alt="" src="${objUrl(p.thumb || p.blob)}"><span class="tx"><b>${esc(fmtDate(p.created))}</b><span>${h != null ? Math.round(h) + '° ' + cardinal(h) : 'Richtung fehlt'} · ${p.gps ? '± ' + Math.round(p.gps.accuracy) + ' m' : 'ohne GPS'}${f ? ' · ' + esc(f.name || catById(f.category).name) : ''}</span></span></button>`;
+      return `<button class="item" data-pid="${p.id}"><img alt="" src="${photoSrc(p)}"><span class="tx"><b>${esc(fmtDate(p.created))}${p.blob ? '' : ' · Bild fehlt'}</b><span>${h != null ? Math.round(h) + '° ' + cardinal(h) : 'Richtung fehlt'} · ${p.gps ? '± ' + Math.round(p.gps.accuracy) + ' m' : 'ohne GPS'}${f ? ' · ' + esc(f.name || catById(f.category).name) : ''}</span></span></button>`;
     }).join('')}</div>` : '<p class="muted">Noch keine Fotos. Tippe unten auf „Foto“.</p>';
   }
   openSheet(`
@@ -800,6 +836,7 @@ async function savePhoto(blob, fix, orient, capture) {
     note: '',
     featureId: fix ? featureAt(fix.lat, fix.lon) : null,
   };
+  await DB.putBlob(id, blob, thumb);
   state.photos.push(p);
   await DB.putPhoto(p);
   if (!state.garden.origin && fix) { state.garden.origin = { lat: fix.lat, lon: fix.lon, note: 'Ursprung des lokalen Koordinatensystems (Ost/Nord in Metern)' }; saveGarden(); }
@@ -815,7 +852,8 @@ function openPhoto(id, confirmDelete = false) {
   const h = o.heading_true;
   const featOpts = ['<option value="">– keinem Element –</option>', ...state.garden.features.map(f => `<option value="${f.id}" ${f.id === p.featureId ? 'selected' : ''}>${esc(f.name || catById(f.category).name)} (${esc(catById(f.category).name)})</option>`)].join('');
   openSheet(`
-    <img class="photo-full" alt="Foto" src="${objUrl(p.blob)}">
+    <img class="photo-full" alt="Foto" src="${photoSrc(p, true)}">
+    ${p.blob ? '' : `<p class="small" style="color:var(--bad)">Die Bilddatei ist auf diesem Gerät verloren gegangen.${state.garden.cloud ? ' Sie wird beim nächsten Abgleich aus der Cloud geholt, falls sie dort liegt.' : ' Position, Richtung und Notizen sind erhalten.'}</p>`}
     <div class="row between"><h2>${esc(fmtDate(p.created))}</h2><span class="badge">${p.width || '?'}×${p.height || '?'}</span></div>
     <dl class="meta">
       <dt>Position</dt><dd>${pos ? `${pos.lat.toFixed(6)}, ${pos.lon.toFixed(6)}` : 'fehlt'} ${p.position?.source === 'manuell' ? '(manuell)' : ''}</dd>
@@ -922,7 +960,7 @@ function toDms(v) {
 const asciiJson = o => JSON.stringify(o).replace(/[\u007f-￿]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
 async function blobToDataUrl(b) { return new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(b); }); }
 async function withExif(p, fileName) {
-  if (!/jpe?g/i.test(p.mime) || typeof piexif === 'undefined') return p.blob;
+  if (!/jpe?g/i.test(p.mime || '') || typeof piexif === 'undefined') return p.blob;
   try {
     const dataUrl = await blobToDataUrl(p.blob);
     let exif; try { exif = piexif.load(dataUrl); } catch (e) { exif = { '0th': {}, Exif: {}, GPS: {} }; }
@@ -1048,9 +1086,9 @@ async function buildZip({ withPhotos = true, withKeys = false } = {}) {
     const p = sorted[i], d = new Date(p.created);
     const base = `IMG_${String(i + 1).padStart(4, '0')}_${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
     const file = `photos/${base}.jpg`;
-    const rec = photoRecord(p, withPhotos ? file : null);
+    const rec = photoRecord(p, withPhotos && p.blob ? file : null);
     photoEntries.push(rec);
-    if (withPhotos) {
+    if (withPhotos && p.blob) {
       zip.file(file, await withExif(p, file), { binary: true });
       zip.file(`photos/${base}.json`, JSON.stringify(rec, null, 2));
     }
@@ -1163,7 +1201,8 @@ $('#fileImport').onchange = async (e) => {
       const zf = zip.file(fileById[p.id]); if (!zf) continue;
       const blob = new Blob([await zf.async('arraybuffer')], { type: 'image/jpeg' });
       const rec = { ...p, gardenId: state.garden.id, blob, thumb: await makeThumb(blob) };
-      await DB.putPhoto(rec); state.photos.push(rec); added++;
+      delete rec.blobLost;
+      await DB.putBlob(rec.id, rec.blob, rec.thumb); await DB.putPhoto(rec); state.photos.push(rec); added++;
     }
     saveGarden(); renderFeatures(); renderPhotos(); closeSheet();
     toast(`Eingelesen: ${data.garden.features.length} Elemente, ${added} neue Fotos${keysRestored ? ', API-Schlüssel übernommen' : ''}`);
@@ -1176,7 +1215,8 @@ $('#fileImport').onchange = async (e) => {
     // Umstellung von Version 1.x (ein Garten) auf mehrere Gärten
     const legacy = await DB.get('garden');
     if (legacy && !(await DB.get('gardens'))) {
-      for (const p of await DB.allPhotos()) if (!p.gardenId) { p.gardenId = legacy.id; await DB.putPhoto(p); }
+      await migrateBlobs();
+      for (const p of await DB.allPhotos()) if (!p.gardenId) { p.gardenId = legacy.id; await DB.rawPutPhoto(p); }
       await writeGarden(legacy); await DB.set('current', legacy.id); await DB.del('garden');
     }
     let cur = await DB.get('current');
